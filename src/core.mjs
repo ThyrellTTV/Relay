@@ -72,7 +72,7 @@ export class Store {
     this.accountHome(account);
     this.data.accounts.push(account);
     for (const role of this.data.roles) {
-      if (role.preferredProvider === account.provider && !role.accountId) role.accountId = account.id;
+      if (role.preferredProvider === account.provider && !role.accountId && !role.requiresAccount) role.accountId = account.id;
     }
     if (!this.data.defaultAccountId) this.data.defaultAccountId = account.id;
     this.save();
@@ -81,13 +81,14 @@ export class Store {
   createSession(input) {
     const repo = this.find('repos', input.repoId);
     const role = this.find('roles', input.roleId || 'pm');
+    if (role.requiresAccount && !input.accountId) throw new Error(`Choose a new account for ${role.name}; its previous profile was deleted.`);
     const accountId = input.accountId || role.accountId || this.data.defaultAccountId;
     const account = this.find('accounts', accountId);
     const parent = input.parentId ? this.find('sessions', input.parentId) : null;
     if (parent && parent.repoId !== repo.id) throw new Error('A task must belong to its parent repository.');
     const session = {
       id: id(), title: requireText(input.title || role.name, 'Session title', 160), repoId: repo.id,
-      roleId: role.id, accountId: account.id, provider: account.provider, model: input.model ?? (role.accountId === account.id ? role.model : '') ?? '',
+      roleId: role.id, accountId: account.id, accountLabel: account.name, provider: account.provider, model: input.model ?? (role.accountId === account.id ? role.model : '') ?? '',
       parentId: parent?.id || null, cwd: repo.path, status: 'idle', messages: [], createdAt: now(), updatedAt: now(), instructions: role.instructions
     };
     if (session.model.length > 150) throw new Error('Model name too long.');
@@ -95,6 +96,32 @@ export class Store {
     this.activity(`${session.title} created · ${account.name}`, session.id);
     this.save();
     return session;
+  }
+  deleteAccount(accountId) {
+    const account = this.find('accounts', accountId);
+    if (account.status !== 'signed-out') throw new Error('Sign out before deleting this account profile.');
+    const sessions = this.data.sessions.filter(session => session.accountId === account.id);
+    if (sessions.some(session => activeStates.has(session.status))) throw new Error('Stop this account’s active sessions first.');
+    if (!/^[a-f0-9-]{36}$/i.test(account.id)) throw new Error('Invalid profile directory identifier.');
+    const parent = path.resolve(this.directory, 'accounts');
+    const target = path.resolve(parent, account.id);
+    if (path.dirname(target) !== parent) throw new Error('Profile directory is outside the account store.');
+    if (fs.existsSync(target)) {
+      if (fs.lstatSync(target).isSymbolicLink() || path.dirname(fs.realpathSync(target)) !== fs.realpathSync(parent)) throw new Error('Refusing to delete a redirected profile directory.');
+      fs.rmSync(target, { recursive: true });
+    }
+    for (const session of sessions) {
+      session.accountLabel = account.name;
+      session.accountDeleted = true;
+      this.message(session, 'system', 'This account profile was deleted from Control Room. History is preserved; start a new conversation with another account to continue.');
+    }
+    for (const role of this.data.roles.filter(role => role.accountId === account.id)) {
+      role.accountId = ''; role.model = ''; role.requiresAccount = true;
+    }
+    if (this.data.defaultAccountId === account.id) this.data.defaultAccountId = '';
+    this.data.accounts = this.data.accounts.filter(item => item.id !== account.id);
+    this.activity(`Deleted signed-out profile ${account.name}`);
+    this.save();
   }
   publicData() {
     return { ...this.data, accounts: this.data.accounts.map(({ resetAttempt, ...account }) => ({ ...account, resetPending: resetAttempt && !resetAttempt.outcome ? { creditId: resetAttempt.creditId, at: resetAttempt.at } : null })) };
@@ -125,7 +152,11 @@ export function codexUsage(data) {
   for (const bucket of buckets.filter(Boolean)) {
     for (const key of ['primary', 'secondary']) {
       const window = bucket[key];
-      if (window) windows.push({ label: `${bucket.limitName || bucket.limitId || 'Usage'} · ${key === 'primary' ? 'session' : 'weekly'}`, percent: percentage(window.usedPercent), resetsAt: timestamp(window.resetsAt), durationMinutes: window.windowDurationMins });
+      if (window) {
+        const minutes = window.windowDurationMins;
+        const duration = minutes === 10080 ? 'weekly' : minutes >= 1440 && minutes % 1440 === 0 ? `${minutes / 1440}-day window` : minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}-hour window` : minutes > 0 ? `${minutes}-minute window` : `${key} window`;
+        windows.push({ label: `${bucket.limitName || bucket.limitId || 'Usage'} · ${duration}`, percent: percentage(window.usedPercent), resetsAt: timestamp(window.resetsAt), durationMinutes: minutes });
+      }
     }
   }
   return { windows, observedAt: now(), source: 'Codex account/rateLimits/read', ordinaryUsageAllowed: data.ordinaryUsageAllowed ?? null, resetCredits: data.rateLimitResetCredits || null, unavailable: windows.length === 0 };

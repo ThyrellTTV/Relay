@@ -84,3 +84,16 @@ test('subscription plans are rendered from provider identity, including unknown 
   document.querySelector('[data-page="accounts"]').click();
   assert.deepEqual([...document.querySelectorAll('.subscription-plan strong')].map(element => element.textContent), ['ChatGPT Pro Lite', 'ChatGPT Free', 'Claude Max', 'Plan unavailable']);
 });
+test('delete profile is available only after sign-out and opens a confirmation without deleting', async t => {
+  const accounts = [
+    { id: 'a', name: 'Signed in', provider: 'codex', status: 'connected' },
+    { id: 'b', name: 'Signed out', provider: 'claude', status: 'signed-out' }
+  ];
+  const { document, calls } = await setup(t, { accounts });
+  document.querySelector('[data-page="accounts"]').click();
+  const buttons = document.querySelectorAll('[data-action="delete-account"]');
+  assert.equal(buttons.length, 1); assert.equal(buttons[0].dataset.id, 'b');
+  buttons[0].click();
+  assert.equal(document.querySelector('#delete-account-form input[name="confirmation"]').required, true);
+  assert.equal(calls.some(call => call.url.includes('/delete')), false);
+});

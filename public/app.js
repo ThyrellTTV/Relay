@@ -77,7 +77,7 @@ function render() {
       <div class="session-list">${work.length ? work.map(item => {
         const role = state.roles.find(role => role.id === item.roleId);
         const account = state.accounts.find(account => account.id === item.accountId);
-        return `<button class="session-row ${sessionId === item.id && page === 'workspace' ? 'selected' : ''}" data-action="select-session" data-id="${item.id}"><span class="session-initial ${esc(item.roleId)}">${esc(role?.short)}</span><span class="session-copy"><strong>${esc(item.title)}</strong><small>${esc(account?.name)} · ${statusNames[item.status] || item.status}</small></span><i class="dot ${item.status}"></i></button>`;
+        return `<button class="session-row ${sessionId === item.id && page === 'workspace' ? 'selected' : ''}" data-action="select-session" data-id="${item.id}"><span class="session-initial ${esc(item.roleId)}">${esc(role?.short)}</span><span class="session-copy"><strong>${esc(item.title)}</strong><small>${esc(account?.name || item.accountLabel)} · ${statusNames[item.status] || item.status}</small></span><i class="dot ${item.status}"></i></button>`;
       }).join('') : '<p class="sidebar-empty">Conversations and specialist tasks will live here.</p>'}</div>
       <div class="sidebar-footer"><div class="sidebar-heading">YOUR TEAM<button class="icon-button" title="Configure specialists" data-action="page" data-page="roles">${icon('settings', 15)}</button></div>${state.roles.map(role => `<button class="team-row" data-action="new-session" data-role="${role.id}"><span class="tiny-initial ${role.id}">${role.short}</span>${esc(role.name)}<span class="team-plus">+</span></button>`).join('')}</div></aside>
       ${page === 'accounts' ? accountsPage() : page === 'roles' ? rolesPage() : `<main class="workspace">${session && session.repoId === repoId ? conversation(session) : welcome(selectedRepo)}</main><aside class="inspector">${inspector(session?.repoId === repoId ? session : null)}</aside>`}
@@ -90,8 +90,25 @@ function render() {
     const value = document.createElement('strong'); value.textContent = subscriptionPlan(account);
     plan.append(label, value); container.insertBefore(plan, container.querySelector('.usage-windows'));
   };
-  document.querySelectorAll('.account-card').forEach((card, index) => addPlan(card, state.accounts[index]));
+  document.querySelectorAll('.account-card').forEach((card, index) => {
+    const account = state.accounts[index];
+    addPlan(card, account);
+    if (account.status === 'signed-out') {
+      const remove = document.createElement('button');
+      remove.className = 'text-button delete-profile'; remove.textContent = 'Delete profile';
+      remove.dataset.action = 'delete-account'; remove.dataset.id = account.id;
+      card.querySelector('.account-actions').append(remove);
+    }
+  });
+  document.querySelectorAll('.role-card').forEach((card, index) => {
+    if (state.roles[index].requiresAccount) card.querySelector('.role-routing').textContent = 'Choose a new account — the previous profile was deleted.';
+  });
   addPlan($('.active-account'), state.accounts.find(account => account.id === (session?.accountId || state.defaultAccountId)));
+  if (session?.accountDeleted && $('#composer')) {
+    $('#composer').disabled = true;
+    $('#composer').placeholder = 'Account profile deleted. Start a new conversation with another account.';
+    $('#composer-form button[type="submit"]').disabled = true;
+  }
   if (focus && !$('#modal').open) {
     const element = document.getElementById(focus);
     if (element && element.tagName === 'TEXTAREA') { element.focus(); if (selection != null) element.setSelectionRange(selection, selection); }
@@ -107,7 +124,7 @@ function welcome(repo) {
 function conversation(session) {
   const account = state.accounts.find(account => account.id === session.accountId);
   const role = state.roles.find(role => role.id === session.roleId);
-  return `<div class="workspace-heading"><div><div class="eyebrow">${esc(role?.name)} ${session.parentId ? '· SPECIALIST TASK' : ''}</div><h1>${esc(session.title)}</h1><div class="conversation-meta">${badge(session.provider)}<span>${esc(account?.name)}</span><span>·</span><span>${esc(session.model || 'Provider default')}</span></div></div><div class="heading-actions"><button class="subtle" data-action="new-session" data-parent="${session.id}">${icon('plus', 16)} Assign task</button><button class="icon-button" title="Open working folder in Branchline" aria-label="Open in Branchline" data-action="branchline" data-id="${session.id}">${icon('branch')}</button></div></div>
+  return `<div class="workspace-heading"><div><div class="eyebrow">${esc(role?.name)} ${session.parentId ? '· SPECIALIST TASK' : ''}</div><h1>${esc(session.title)}</h1><div class="conversation-meta">${badge(session.provider)}<span>${esc(account?.name || session.accountLabel)}</span><span>·</span><span>${esc(session.model || 'Provider default')}</span></div></div><div class="heading-actions"><button class="subtle" data-action="new-session" data-parent="${session.id}">${icon('plus', 16)} Assign task</button><button class="icon-button" title="Open working folder in Branchline" aria-label="Open in Branchline" data-action="branchline" data-id="${session.id}">${icon('branch')}</button></div></div>
     <div class="messages" id="messages">${!session.messages.length ? `<div class="chat-empty"><span class="large-initial ${session.roleId}">${role?.short}</span><h2>${esc(role?.name)} is ready.</h2><p>Connected to ${esc(account?.name)}.<br>Describe the task and what a good result looks like.</p></div>` : session.messages.map(message => messageView(message, session)).join('')}${active(session) ? `<div class="working-indicator"><i class="dot working"></i>${session.status === 'approval' ? 'Waiting for your response below' : `${providerName(session.provider)} is working…`}</div>` : ''}</div>
     ${session.approval ? approvalView(session.approval) : ''}
     <div class="composer-area">${session.parentId ? `<button class="handoff-button" data-action="handoff" data-id="${session.id}">Send latest result to parent session</button>` : ''}<form id="composer-form" class="composer"><textarea id="composer" rows="3" placeholder="${session.status === 'waiting' ? 'Usage limit reached. Refresh your account before retrying.' : `Message ${esc(role?.name)}…`}" aria-label="Message">${esc(drafts.get(session.id) || '')}</textarea><div class="composer-toolbar"><span>${icon('folder', 14)} ${esc(state.repos.find(repo => repo.id === session.repoId)?.name)} ${session.branch ? '· isolated worktree' : '· shared working folder'}</span>${active(session) ? `<button class="stop-button" type="button" data-action="stop" data-id="${session.id}">${icon('stop', 15)} Stop</button>` : `<button class="send-button" type="submit" title="Send message">${icon('send', 18)}<span>Send</span></button>`}</div></form><div class="composer-note">Enter to send · Shift + Enter for a new line · Account is fixed for this conversation</div></div>`;
@@ -118,7 +135,12 @@ function messageView(message, session) {
   return `<article class="message ${message.role}"><div class="message-heading"><strong>${message.role === 'user' ? 'You' : message.role === 'handoff' ? 'Specialist result' : providerName(session.provider)}</strong><time>${date(message.at)}</time></div><div class="message-text">${esc(message.text)}</div>${message.sourceSessionId ? `<button class="text-button" data-action="select-session" data-id="${message.sourceSessionId}">View task</button>` : ''}</article>`;
 }
 function approvalView(approval) {
-  return `<form class="approval" id="approval-form" data-id="${approval.id}"><div class="eyebrow">NEEDS YOUR ATTENTION</div><h3>${esc(approval.title)}</h3>${approval.questions?.length ? approval.questions.map(question => `<label>${esc(question.question)}<input name="answer:${esc(question.id || question.question)}" required placeholder="Your answer" list="choices-${esc(question.id || question.header)}"><datalist id="choices-${esc(question.id || question.header)}">${(question.options || []).map(option => `<option value="${esc(option.label)}">${esc(option.description)}</option>`).join('')}</datalist></label>`).join('') : `<pre>${esc(JSON.stringify(approval.details, null, 2))}</pre>`}<div class="button-row"><button type="button" class="subtle" data-action="deny" data-id="${approval.id}">Decline</button><button type="submit" class="primary">${approval.questions ? 'Send answer' : 'Approve once'}</button></div></form>`;
+  const fields = Object.entries(approval.schema?.properties || {}).map(([key, property]) => {
+    const values = property.enum || property.oneOf?.map(option => option.const) || (property.type === 'boolean' ? [true, false] : null);
+    const required = approval.schema.required?.includes(key) ? 'required' : '';
+    return `<label>${esc(property.title || key)}${values ? `<select name="schema:${esc(key)}" ${required}><option value="">Choose…</option>${values.map((value, index) => `<option value="${esc(value)}">${esc(property.oneOf?.[index]?.title || property.enumNames?.[index] || value)}</option>`).join('')}</select>` : `<input name="schema:${esc(key)}" ${required} type="${['number', 'integer'].includes(property.type) ? 'number' : 'text'}">`}</label>`;
+  }).join('');
+  return `<form class="approval" id="approval-form" data-id="${approval.id}"><div class="eyebrow">NEEDS YOUR ATTENTION</div><h3>${esc(approval.title)}</h3>${approval.questions?.length ? approval.questions.map(question => `<label>${esc(question.question)}<input name="answer:${esc(question.id || question.question)}" required placeholder="Your answer" list="choices-${esc(question.id || question.header)}"><datalist id="choices-${esc(question.id || question.header)}">${(question.options || []).map(option => `<option value="${esc(option.label)}">${esc(option.description)}</option>`).join('')}</datalist></label>`).join('') : fields || `<pre>${esc(JSON.stringify(approval.details, null, 2))}</pre>`}<div class="button-row"><button type="button" class="subtle" data-action="deny" data-id="${approval.id}">Decline</button><button type="submit" class="primary">${approval.questions ? 'Send answer' : esc(approval.approveLabel || 'Approve once')}</button></div></form>`;
 }
 function usageView(account, compact = false) {
   const usage = account.usage;
@@ -157,7 +179,7 @@ function newSession(roleId = 'pm', parentId = '') {
   if (!state.accounts.length) return addAccount();
   if (!repoId) return addRepo();
   const role = state.roles.find(role => role.id === roleId) || state.roles[0];
-  const accountId = role.accountId || (role.preferredProvider ? state.accounts.find(a => a.provider === role.preferredProvider)?.id : null) || state.defaultAccountId;
+  const accountId = role.requiresAccount ? '' : role.accountId || (role.preferredProvider ? state.accounts.find(a => a.provider === role.preferredProvider)?.id : null) || state.defaultAccountId;
   modal(parentId ? 'Assign a specialist task' : 'New conversation', `<input type="hidden" name="parentId" value="${parentId}"><label>Title<input name="title" placeholder="${esc(role.name)}" maxlength="160"></label><div class="form-columns"><label>Specialist<select name="roleId" id="task-role">${state.roles.map(item => `<option value="${item.id}" ${role.id === item.id ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}</select></label><label>Account<select name="accountId" id="task-account" required>${options(state.accounts, accountId)}</select></label></div><label>Model<input name="model" id="task-model" list="model-options" placeholder="Provider default" value="${esc(role.accountId === accountId ? role.model : '')}"><datalist id="model-options"></datalist></label><label>Task brief <span class="optional">optional</span><textarea name="brief" rows="4" placeholder="Goal, scope, done when…"></textarea></label><label class="checkbox-label"><input type="checkbox" name="worktree"> Create an isolated Git worktree for this task</label><p class="field-hint">Starts from committed HEAD. Use a worktree for parallel coding. Existing uncommitted changes stay in the original folder.</p>${buttons(parentId ? 'Create task' : 'Create conversation')}`, 'session-form');
   modelOptions(accountId);
 }
@@ -182,6 +204,10 @@ async function action(button) {
   if (command === 'edit-role') {
     const role = state.roles.find(role => role.id === id);
     modal(`Configure ${esc(role.name)}`, `<input type="hidden" name="id" value="${id}"><label>Default account<select name="accountId" id="task-account">${options(state.accounts, role.accountId, 'Use app default')}</select></label><label>Model<input name="model" id="task-model" list="model-options" value="${esc(role.model)}" placeholder="Provider default"><datalist id="model-options"></datalist></label><label>Responsibilities & instructions<textarea name="instructions" rows="7" required maxlength="6000">${esc(role.instructions)}</textarea></label>${buttons('Save specialist')}`, 'role-form'); modelOptions(role.accountId); return;
+  }
+  if (command === 'delete-account') {
+    const account = state.accounts.find(account => account.id === id);
+    modal('Delete account profile', `<input type="hidden" name="id" value="${id}"><p class="modal-description">Remove <strong>${esc(account.name)}</strong> and its local provider data from this computer? Your actual ${providerName(account.provider)} account is not deleted. Control Room conversation history stays readable, but those sessions cannot resume. Specialists using this profile will need a new account selected.</p><label>Type “${esc(account.name)}” to confirm<input name="confirmation" required autocomplete="off"></label>${buttons('Delete profile')}`, 'delete-account-form'); return;
   }
   if (command === 'reset') {
     const account = state.accounts.find(account => account.id === id);
@@ -211,7 +237,7 @@ document.addEventListener('change', event => {
   if (event.target.id === 'task-account') { $('#task-model').value = ''; modelOptions(event.target.value); }
   if (event.target.id === 'task-role') {
     const role = state.roles.find(role => role.id === event.target.value);
-    const accountId = role.accountId || state.accounts.find(a => a.provider === role.preferredProvider)?.id || state.defaultAccountId;
+    const accountId = role.requiresAccount ? '' : role.accountId || state.accounts.find(a => a.provider === role.preferredProvider)?.id || state.defaultAccountId;
     $('#task-account').value = accountId; $('#task-model').value = role.model || ''; modelOptions(accountId);
   }
 });
@@ -230,6 +256,7 @@ document.addEventListener('submit', async event => {
     if (form.id === 'repo-form') { const repo = await request('repos', input); repoId = repo.id; sessionId = ''; page = 'workspace'; localStorage.setItem('cr-repo', repoId); }
     if (form.id === 'role-form') await request('roles', input);
     if (form.id === 'reset-form') { const result = await request(`accounts/${input.id}/reset`, input); toast(`Provider reset result: ${result.outcome}`); }
+    if (form.id === 'delete-account-form') { await request(`accounts/${input.id}/delete`, input); toast('Signed-out account profile deleted. Conversation history was kept.'); }
     if (form.id === 'session-form') {
       const session = await request('sessions', { ...input, repoId, worktree: input.worktree === 'on' });
       sessionId = session.id; page = 'workspace'; localStorage.setItem('cr-session', sessionId);
@@ -240,7 +267,16 @@ document.addEventListener('submit', async event => {
       await request(`sessions/${current}/send`, { text: $('#composer').value });
       drafts.delete(current);
     }
-    if (form.id === 'approval-form') await request('approvals', { id: form.dataset.id, allow: true, answers: Object.fromEntries(Object.entries(input).filter(([key]) => key.startsWith('answer:')).map(([key, value]) => [key.slice(7), value])) });
+    if (form.id === 'approval-form') {
+      const approval = state.sessions.find(session => session.approval?.id === form.dataset.id)?.approval;
+      const content = {};
+      for (const [key, value] of Object.entries(input).filter(([key]) => key.startsWith('schema:'))) {
+        if (value === '') continue;
+        const name = key.slice(7), type = approval?.schema?.properties?.[name]?.type;
+        content[name] = type === 'boolean' ? value === 'true' : ['number', 'integer'].includes(type) ? Number(value) : value;
+      }
+      await request('approvals', { id: form.dataset.id, allow: true, content, answers: Object.fromEntries(Object.entries(input).filter(([key]) => key.startsWith('answer:')).map(([key, value]) => [key.slice(7), value])) });
+    }
     if ($('#modal').open && form.closest('dialog')) $('#modal').close();
     await refresh();
   } catch (error) {
@@ -250,6 +286,7 @@ document.addEventListener('submit', async event => {
 });
 await refresh();
 const events = new EventSource('/api/events');
+events.onopen = refresh;
 events.addEventListener('change', refresh);
 events.onerror = () => toast('Connection interrupted. Reconnecting to the local service…');
 setInterval(() => { if (state && !$('#modal').open && document.activeElement?.id !== 'composer') render(); }, 60000);

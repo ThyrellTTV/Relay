@@ -20,6 +20,7 @@ async function fixture(t) {
     stop: async session => { session.status = 'interrupted'; store.save(); },
     finish: (session, status, message) => { session.status = status; store.message(session, 'system', message); store.save(); },
     close() {},
+    removeProfile: async account => store.deleteAccount(account.id),
     refresh: async account => { account.usage = codexUsage(resetData); store.save(); },
     codex: async () => ({ request: async (method, params) => {
       if (method === 'account/rateLimits/read') return resetData;
@@ -93,4 +94,15 @@ test('PM capability is scoped to its session and exposes configured routing', as
   assert.equal(team.roles.some(r => r.id === 'pm'), false);
   const unauthorized = await fetch(`${url}/agent/${pm.id}/list_team`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Control-Room-Agent': 'wrong' }, body: '{}' });
   assert.equal(unauthorized.status, 403);
+});
+test('delete endpoint confirms the profile, requires sign-out and removes its state', async t => {
+  const { app, post } = await fixture(t);
+  const account = (await post('accounts', { name: 'Temporary profile', provider: 'codex' })).data;
+  assert.equal((await post(`accounts/${account.id}/delete`, { confirmation: 'wrong' })).status, 400);
+  assert.equal(app.store.data.accounts.length, 1);
+  app.store.find('accounts', account.id).status = 'connected';
+  assert.equal((await post(`accounts/${account.id}/delete`, { confirmation: account.name })).status, 400);
+  app.store.find('accounts', account.id).status = 'signed-out';
+  assert.equal((await post(`accounts/${account.id}/delete`, { confirmation: account.name })).status, 200);
+  assert.equal(app.store.data.accounts.length, 0);
 });

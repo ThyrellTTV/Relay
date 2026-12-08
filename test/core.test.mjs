@@ -69,3 +69,37 @@ test('same working folder is locked while a session waits for approval', () => {
   assert.equal(busyCheckout({ sessions }, sessions[1]).id, 'a');
   assert.equal(busyCheckout({ sessions }, sessions[2]), undefined);
 });
+test('deleting a signed-out profile removes only its private directory and preserves readable history', () => {
+  const store = new Store(directory());
+  const removed = store.createAccount({ name: 'Remove me', provider: 'codex' });
+  const other = store.createAccount({ name: 'Keep me', provider: 'claude' });
+  store.data.repos.push({ id: 'repo', path: '/project' });
+  const session = store.createSession({ repoId: 'repo', roleId: 'ui' });
+  const home = store.accountHome(removed);
+  fs.writeFileSync(path.join(home, 'provider-data.txt'), 'test data');
+  removed.status = 'connected';
+  assert.throws(() => store.deleteAccount(removed.id), /Sign out/);
+  assert.equal(fs.existsSync(home), true);
+  removed.status = 'signed-out';
+  store.deleteAccount(removed.id);
+  assert.equal(fs.existsSync(home), false);
+  assert.equal(fs.existsSync(store.accountHome(other)), true);
+  assert.equal(session.accountDeleted, true);
+  assert.equal(session.accountLabel, 'Remove me');
+  assert.equal(store.data.defaultAccountId, '');
+  assert.equal(store.find('roles', 'ui').requiresAccount, true);
+  assert.throws(() => store.createSession({ repoId: 'repo', roleId: 'ui' }), /Choose a new account/);
+  assert.equal(store.createSession({ repoId: 'repo', roleId: 'ui', accountId: other.id }).accountId, other.id);
+  const restored = new Store(store.directory);
+  assert.equal(restored.data.accounts.length, 1);
+  assert.equal(restored.data.sessions[0].accountDeleted, true);
+});
+test('profile deletion refuses active tasks and path traversal identifiers', () => {
+  const store = new Store(directory());
+  const account = store.createAccount({ name: 'Profile', provider: 'codex' });
+  store.data.repos.push({ id: 'repo', path: '/project' });
+  const session = store.createSession({ repoId: 'repo' }); session.status = 'working';
+  assert.throws(() => store.deleteAccount(account.id), /Stop/);
+  session.status = 'idle'; account.id = '../escape';
+  assert.throws(() => store.deleteAccount(account.id), /Invalid profile/);
+});

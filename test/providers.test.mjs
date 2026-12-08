@@ -59,3 +59,29 @@ test('a different signed-in identity cannot resume an existing conversation', as
   await assert.rejects(providers.run(session, 'Continue'), /different identity/);
   assert.equal(providers.runs.size, 0);
 });
+test('MCP confirmation validates required structured input before accepting', async () => {
+  const { account, session, providers } = fixture();
+  const responses = [];
+  const client = { respond: (id, result) => responses.push({ id, result }) };
+  providers.codexEvent(account, client, { id: 20, method: 'mcpServer/elicitation/request', params: { threadId: 'thread-1', mode: 'form', serverName: 'control_room', message: 'Allow this task?', requestedSchema: { type: 'object', properties: { confirmed: { type: 'boolean' } }, required: ['confirmed'] } } });
+  assert.equal(session.status, 'approval');
+  assert.throws(() => providers.answer(session.approval.id, { allow: true, content: {} }), /Answer/);
+  assert.equal(responses.length, 0);
+  providers.answer(session.approval.id, { allow: true, content: { confirmed: true, extra: 'ignored' } });
+  await Promise.resolve();
+  assert.deepEqual(responses[0], { id: 20, result: { action: 'accept', content: { confirmed: true }, _meta: null } });
+});
+test('additional permissions are granted only for the current turn', async () => {
+  const { account, session, providers } = fixture();
+  const responses = [];
+  const client = { respond: (id, result) => responses.push(result) };
+  providers.codexEvent(account, client, { id: 21, method: 'item/permissions/requestApproval', params: { threadId: 'thread-1', permissions: { network: { enabled: true }, fileSystem: null } } });
+  providers.answer(session.approval.id, { allow: true }); await Promise.resolve();
+  assert.deepEqual(responses[0], { permissions: { network: { enabled: true } }, scope: 'turn' });
+});
+test('a pending login cannot change the identity underneath a new turn', async () => {
+  const { account, session, providers } = fixture();
+  providers.logins.set(account.id, { provider: 'codex' });
+  await assert.rejects(providers.run(session, 'Work'), /Finish this profile/);
+  assert.equal(providers.runs.size, 0);
+});

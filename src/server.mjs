@@ -78,13 +78,14 @@ export async function createApp({ directory, providerFactory } = {}) {
         const input = await body(req);
         const action = segments[2];
         if (action === 'list_team') return send({ roles: store.data.roles.filter(role => role.id !== 'pm').map(role => {
-          const account = store.data.accounts.find(a => a.id === (role.accountId || store.data.defaultAccountId));
+          const account = role.requiresAccount ? null : store.data.accounts.find(a => a.id === (role.accountId || store.data.defaultAccountId));
           return { id: role.id, name: role.name, instructions: role.instructions, account: account ? { name: account.name, provider: account.provider, status: account.status } : null, model: role.model || 'Provider default' };
         }) });
         if (action === 'assign_task') {
           if (input.roleId === 'pm') throw new Error('Specialist tasks cannot create another PM.');
           if (store.data.sessions.filter(s => s.parentId === parent.id && activeStates.has(s.status)).length >= 3) throw new Error('Three specialists are already active. Wait for a result before assigning more.');
           const role = store.find('roles', input.roleId);
+          if (role.requiresAccount) throw new Error(`Choose a new account for ${role.name} in specialist settings.`);
           const account = store.find('accounts', role.accountId || store.data.defaultAccountId);
           if (role.preferredProvider && !role.accountId && account.provider !== role.preferredProvider) throw new Error(`Configure a ${role.preferredProvider} account for ${role.name} first, or explicitly choose another account in specialist settings.`);
           if (account.status !== 'connected') throw new Error(`${account.name} must be signed in before assigning work.`);
@@ -132,6 +133,10 @@ export async function createApp({ directory, providerFactory } = {}) {
           if (action === 'cancel-login') return send(await providers.cancelLogin(account));
           if (action === 'refresh') { await providers.refresh(account); return send({ ok: true }); }
           if (action === 'logout') { await providers.logout(account); return send({ ok: true }); }
+          if (action === 'delete') {
+            if (input.confirmation !== account.name) throw new Error('Confirm the profile name before deleting it.');
+            await providers.removeProfile(account); return send({ ok: true });
+          }
           if (action === 'rename') { account.name = requireText(input.name, 'Account name', 80); store.save(); return send({ ok: true }); }
           if (action === 'reset') {
             if (account.provider !== 'codex') throw new Error('Use Claude’s official usage settings to redeem an available reset.');
@@ -169,6 +174,7 @@ export async function createApp({ directory, providerFactory } = {}) {
         const role = store.find('roles', input.id);
         if (input.accountId) store.find('accounts', input.accountId);
         role.accountId = input.accountId || '';
+        role.requiresAccount = false;
         role.model = typeof input.model === 'string' ? input.model.slice(0, 150) : '';
         role.instructions = requireText(input.instructions, 'Role instructions', 6000);
         store.save(); return send(role);
@@ -195,6 +201,7 @@ export async function createApp({ directory, providerFactory } = {}) {
         const session = store.find('sessions', segments[2]);
         const action = segments[3];
         if (action === 'send') {
+          if (session.accountDeleted) throw new Error('This account profile was deleted. Start a new conversation with another account.');
           const text = requireText(input.text, 'Message', 60000);
           if (session.worktreeFailed) throw new Error('This task’s worktree failed to initialize. Create a new task.');
           if (activeStates.has(session.status)) throw new Error('This session is already working. Stop it or wait for its response.');
@@ -228,7 +235,7 @@ export async function createApp({ directory, providerFactory } = {}) {
         }
       }
       if (url.pathname === '/api/approvals') {
-        providers.answer(input.id, { allow: input.allow === true, answers: input.answers || {} }); return send({ ok: true });
+        providers.answer(input.id, { allow: input.allow === true, answers: input.answers || {}, content: input.content || {} }); return send({ ok: true });
       }
       return send({ error: 'Unknown action.' }, 404);
     } catch (error) { send({ error: error.message }, 400); }

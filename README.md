@@ -27,6 +27,8 @@ Open the printed local URL. `Stop-ControlRoom.ps1` stops a launcher-owned servic
 ## Accounts, usage and resets
 
 - Account state, conversation history and provider-managed credentials live under `%LOCALAPPDATA%\ControlRoom`, outside Git. Each profile has its own `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. The app does not parse or copy provider token files.
+- After signing out, **Delete profile** removes that local profile and its provider files after confirmation. It does not delete the remote account. Control Room keeps the old conversation records readable, disables resuming those sessions, and requires affected specialists to be assigned a new account. No replacement account is silently selected.
+- Subscription labels are taken from the signed-in provider identity (for example ChatGPT Pro Lite, Free or Claude Max), not inferred from usage. Unknown plans are labelled unavailable. No billing price or renewal date is invented.
 - The service strips inherited API keys, alternate provider endpoints and provider auth environment variables before launching subscription profiles. Paid extra usage can still be enabled in the provider account itself: inspect its official usage settings if you want subscription-only operation.
 - Codex usage comes from `account/rateLimits/read`; Claude usage from its structured `/usage` report. Unknown values stay unknown. Dates are displayed in Europe/Amsterdam. Refresh time is shown. These are provider snapshots, not a guarantee of how many tasks remain.
 - Codex reset credits appear only when the installed protocol and account return eligible credit details. The UI shows the provider's reset type/title; not every credit is necessarily a full reset. Type the profile name to redeem. A connection failure keeps the same idempotency key for the next retry. No reset is redeemed automatically.
@@ -41,7 +43,7 @@ npm test
 npm run check
 ```
 
-Tests cover account isolation, routing, interrupted-session recovery, missing usage data, reset eligibility and idempotent retry, localhost/CSRF boundaries, checkout conflicts, scoped PM capabilities and JSON-RPC lifecycle. Test accounts are simulated; no paid inference is required. Fresh signed-out official clients were also exercised during development. Signed-in conversations, live quota results, provider approvals and reset redemption need account-specific validation. Do not equate protocol tests with a successful live run. See `docs/verification.md` for the latest evidence.
+Tests cover account isolation, routing, profile deletion, interrupted-session recovery, missing usage data, reset eligibility and idempotent retry, localhost/CSRF boundaries, checkout conflicts, scoped PM capabilities, approvals and JSON-RPC lifecycle. Automated tests use simulated accounts and no paid inference. Two real Codex account connections and a real PM-to-specialist task were checked separately. Signed-in Claude and actual reset redemption remain unverified. See `docs/verification.md` for the latest evidence.
 
 ## Configuration
 

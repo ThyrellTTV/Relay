@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { accountEnvironment, codexUsage, claudeUsage, now, id } from './core.mjs';
+import { accountEnvironment, codexUsage, claudeUsage, now, id, activeStates } from './core.mjs';
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -215,8 +215,24 @@ export class Providers {
     account.status = 'signed-out'; account.identity = null; account.usage = null;
     this.store.save();
   }
+  async removeProfile(account) {
+    if (account.status !== 'signed-out' || this.logins.has(account.id)) throw new Error('Finish signing out before deleting the profile.');
+    if (this.store.data.sessions.some(session => session.accountId === account.id && activeStates.has(session.status))) throw new Error('Stop this account’s active sessions first.');
+    if (this.refreshing.has(account.id)) await this.refreshing.get(account.id);
+    const client = this.clients.get(account.id);
+    if (client && !client.closed) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Provider is still closing. Retry deletion shortly.')), 5000);
+        client.child.once('exit', () => { clearTimeout(timer); resolve(); });
+        client.close();
+      });
+    }
+    this.clients.delete(account.id);
+    this.store.deleteAccount(account.id);
+  }
   async run(session, prompt) {
     const account = this.store.find('accounts', session.accountId);
+    if (this.logins.has(account.id)) throw new Error('Finish this profile’s sign-in before starting work.');
     if (session.identityKey && account.identityKey !== session.identityKey) throw new Error('This profile is signed into a different identity. Sign back in to the original account, or start a new conversation.');
     session.identityKey = account.identityKey;
     if (account.provider === 'codex') {
@@ -313,6 +329,11 @@ export class Providers {
         this.ask(session, { title: method.includes('fileChange') ? 'Approve file changes' : 'Approve command', details: params }).then(response => client.respond(message.id, { decision: response.allow ? 'accept' : 'decline' }));
       } else if (method === 'item/tool/requestUserInput') {
         this.ask(session, { title: 'Question from agent', questions: params.questions }).then(response => client.respond(message.id, { answers: Object.fromEntries(params.questions.map(question => [question.id, { answers: [response.answers?.[question.id] || 'Declined'] }])) }));
+      } else if (method === 'mcpServer/elicitation/request') {
+        const schema = params.requestedSchema;
+        this.ask(session, { title: params.message || `Request from ${params.serverName}`, details: { server: params.serverName, mode: params.mode, ...(params.url ? { url: params.url } : {}) }, schema }).then(response => client.respond(message.id, { action: response.allow ? 'accept' : 'decline', content: response.allow && schema ? response.content || {} : null, _meta: null }));
+      } else if (method === 'item/permissions/requestApproval') {
+        this.ask(session, { title: 'Additional permissions for this turn', details: { reason: params.reason, cwd: params.cwd, permissions: params.permissions }, approveLabel: 'Approve for this turn' }).then(response => client.respond(message.id, { permissions: response.allow ? Object.fromEntries(Object.entries(params.permissions).filter(([, value]) => value != null)) : {}, scope: 'turn' }));
       } else {
         client.reject(message.id);
         this.store.message(session, 'system', `The provider requested ${method}, which this client cannot handle yet. The request was not approved.`);
@@ -358,6 +379,22 @@ export class Providers {
   answer(approvalId, response) {
     const pending = this.approvals.get(approvalId);
     if (!pending) throw new Error('This request has expired.');
+    const approval = this.store.data.sessions.find(session => session.approval?.id === approvalId)?.approval;
+    if (response.allow && approval?.schema) {
+      const content = {};
+      for (const [key, property] of Object.entries(approval.schema.properties || {})) {
+        const value = response.content?.[key];
+        if (value === undefined || value === '') {
+          if (approval.schema.required?.includes(key)) throw new Error(`Answer ${property.title || key} before continuing.`);
+          continue;
+        }
+        if (property.type === 'boolean' && typeof value !== 'boolean') throw new Error(`Choose true or false for ${key}.`);
+        if (['number', 'integer'].includes(property.type) && (typeof value !== 'number' || !Number.isFinite(value))) throw new Error(`Enter a number for ${key}.`);
+        if (property.enum && !property.enum.includes(value)) throw new Error(`Choose one of the offered answers for ${key}.`);
+        content[key] = value;
+      }
+      response.content = content;
+    }
     pending(response);
   }
   finish(session, status, message) {
