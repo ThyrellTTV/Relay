@@ -33,6 +33,59 @@ async function setup(t, overrides = {}, { storage = {}, onRequest, desktop } = {
   const tick = () => new Promise(resolve => setTimeout(resolve, 10));
   return { window, document: window.document, state, calls, tick, update: async () => { events.change(); await tick(); } };
 }
+test('specialist transcripts distinguish the control tower, Relay, and the user', async t => {
+  const session = {
+    id: 'specialist', repoId: 'repo', accountId: 'codex', provider: 'codex', roleId: 'engineering', status: 'idle',
+    messages: [
+      { id: 'brief', role: 'user', text: 'Assigned brief', sender: 'control-tower' },
+      { id: 'continuation', role: 'user', text: 'Continue the assignment', sender: 'relay' },
+      { id: 'reply', role: 'user', text: 'My follow-up' }
+    ]
+  };
+  const { document } = await setup(t, { sessions: [session] }, { storage: { 'cr-repo': 'repo', 'cr-session': session.id } });
+  assert.deepEqual([...document.querySelectorAll('.message-heading strong')].map(heading => heading.textContent), ['Control tower', 'Relay', 'You']);
+});
+
+test('chat search navigates literal matches across conversation pages without losing a draft', async t => {
+  const first = {
+    id: 'first', repoId: 'repo', title: 'Searchable chat', roleId: 'pm', accountId: 'codex', provider: 'codex', status: 'idle', updatedAt: new Date().toISOString(),
+    messages: [{ id: 'earlier', role: 'user', text: 'Check [relay] first' }], contextSuccessorId: 'latest'
+  };
+  const latest = {
+    ...first, id: 'latest', contextPredecessorId: 'first', contextSuccessorId: undefined,
+    messages: [{ id: 'evidence', role: 'progress', text: 'Verified output', progress: { kind: 'checkpoint_passed', evidence: 'Output contains [Relay]' } }]
+  };
+  const unrelated = { ...latest, id: 'other', contextPredecessorId: undefined };
+  const { document, window, update } = await setup(t, { sessions: [first, latest, unrelated] }, { storage: { 'cr-repo': 'repo', 'cr-session': 'latest' } });
+  const composer = document.querySelector('#composer');
+  assert.ok(composer, document.querySelector('#toast').textContent);
+  composer.value = 'Unsent draft';
+  composer.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const key = (target, key, options) => target.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+  key(composer, 'f', { ctrlKey: true });
+  const input = document.querySelector('#chat-search-input');
+  assert.equal(document.activeElement, input);
+  input.value = '[RELAY]';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(document.querySelector('.chat-search [role="status"]').textContent, '1 of 2');
+  assert.equal(document.querySelector('.chat-search-current mark').textContent, '[relay]');
+  key(input, 'Enter');
+  assert.equal(document.querySelector('.chat-search [role="status"]').textContent, '2 of 2');
+  assert.equal(document.querySelector('.chat-search-current mark').textContent, '[Relay]');
+  assert.equal(document.querySelector('.chat-search-current details').open, true);
+  assert.equal(document.querySelector('#composer').value, 'Unsent draft');
+  await update();
+  assert.equal(document.activeElement, input);
+  assert.equal(document.querySelector('.chat-search [role="status"]').textContent, '2 of 2');
+  input.value = 'no such text';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(document.querySelector('.chat-search [role="status"]').textContent, 'No matches');
+  assert.equal(document.querySelector('[data-action="chat-search-next"]').disabled, true);
+  key(input, 'Escape');
+  assert.equal(document.querySelector('#chat-search-input'), null);
+  assert.equal(document.activeElement.dataset.action, 'chat-search-open');
+});
+
 test('standalone chat works without repositories and survives refresh and history', async t => {
   const { document, window, tick, update, calls } = await setup(t, { repos: [] }, { onRequest(url, input, state) {
     if (url === '/api/sessions') {
@@ -115,7 +168,10 @@ test('session list groups PM and specialists and related links navigate across r
   const links = selector => [...document.querySelectorAll(`${selector} [data-action="select-session"]`)];
   const ids = selector => links(selector).map(button => button.dataset.id);
   assert.deepEqual(ids('.session-list'), ['pm', 'engineering', 'unrelated']);
-  assert.equal(links('.session-list')[1].closest('.session-entry').classList.contains('session-child'), true);
+  const childEntry = links('.session-list')[1].closest('.session-entry');
+  assert.equal(childEntry.classList.contains('session-child'), true);
+  assert.equal(childEntry.dataset.sessionDepth, '1');
+  assert.equal(childEntry.hasAttribute('style'), false);
   assert.equal(document.querySelector('.session-group-label span').textContent, '1');
   assert.deepEqual(ids('.inspector .related-conversations'), ['engineering', 'design']);
   assert.deepEqual(ids('.related-compact'), ['engineering', 'design']);
@@ -323,6 +379,17 @@ const groupedRepos = {
     { id: 'other-code', name: 'Code', path: 'R:\\Other', projectId: 'other' }
   ]
 };
+test('packaged desktop exposes the native update action in the toolbar', async t => {
+  let opened = 0;
+  const { document } = await setup(t, {}, { desktop: { ready() {}, canInstallUpdate: async () => true, installUpdate: async () => { opened++; } } });
+  const button = document.querySelector('[data-action="install-update"]');
+  assert.equal(button.textContent.trim(), 'Install update');
+  button.click();
+  assert.equal(opened, 1);
+  const browser = await setup(t);
+  assert.equal(browser.document.querySelector('[data-action="install-update"]'), null);
+});
+
 test('desktop repository picker fills the form without registering a repository', async t => {
   let ready = 0;
   const { document, calls, tick } = await setup(t, {}, { desktop: { ready: () => ready++, pickRepository: async () => 'R:\\Chosen repo' } });
@@ -382,13 +449,45 @@ test('project selection filters repos and sessions, remembers each repo and hand
   assert.equal(document.querySelector('#composer'), null);
   select('#project-select', 'taom');
   assert.equal(document.querySelector('#repo-select').value, 'code');
-  document.querySelector('[data-action="select-session"]').click();
   assert.equal(document.querySelector('#composer').value, 'Keep this draft');
   select('#project-select', 'empty');
   assert.equal(document.querySelector('#repo-select').disabled, true);
   assert.equal(window.localStorage.getItem('cr-repo'), '');
   document.querySelector('[data-action="add-repo"]').click();
   assert.equal(document.querySelector('#repo-form [name="projectId"]').value, 'empty');
+});
+
+test('switching repositories restores each last-opened chat and its draft', async t => {
+  const make = (id, repoId, updatedAt) => ({ id, repoId, title: id, roleId: 'pm', accountId: 'codex', provider: 'codex', status: 'idle', updatedAt, messages: [] });
+  const sessions = [
+    make('last-opened', 'code', '2026-12-08T10:00:00Z'),
+    make('newer-activity', 'code', '2026-12-09T10:00:00Z'),
+    make('asset-chat', 'assets', '2026-12-09T10:00:00Z')
+  ];
+  const overrides = { ...groupedRepos, sessions };
+  const storage = { 'cr-project': 'taom', 'cr-repo': 'code', 'cr-session': 'last-opened' };
+  const { document, window } = await setup(t, overrides, { storage });
+  const selectRepo = value => {
+    const picker = document.querySelector('#repo-select');
+    picker.value = value;
+    picker.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  const selectedChat = () => document.querySelector('.session-row.selected')?.dataset.id;
+  document.querySelector('#composer').value = 'Still drafting';
+  document.querySelector('#composer').dispatchEvent(new window.Event('input', { bubbles: true }));
+  selectRepo('assets');
+  assert.equal(document.querySelector('#composer'), null);
+  document.querySelector('.session-row[data-id="asset-chat"]').click();
+  selectRepo('code');
+  assert.equal(selectedChat(), 'last-opened');
+  assert.equal(document.querySelector('#composer').value, 'Still drafting');
+  selectRepo('assets');
+  assert.equal(selectedChat(), 'asset-chat');
+  sessions[0].archived = true;
+  selectRepo('code');
+  assert.equal(document.querySelector('#composer'), null);
+  const reloaded = await setup(t, overrides, { storage: { 'cr-project': 'taom', 'cr-repo': 'assets', 'cr-repo-session:assets': window.localStorage.getItem('cr-repo-session:assets') } });
+  assert.equal(reloaded.document.querySelector('.session-row.selected').dataset.id, 'asset-chat');
 });
 
 test('selected project and repository survive page reload', async t => {
@@ -578,7 +677,9 @@ test('task board shows project-wide work, real blockers, current actions and sta
     make('parent', 'code', 'working', { roleId: 'pm', messages: [{ role: 'progress', at, text: 'Child blocker', sourceSessionId: 'blocked', progress: { source: 'agent', kind: 'blocked' } }] })
   ];
   const { document, window, update } = await setup(t, { projects: [{ id: 'p', name: 'TAOM' }, { id: 'other', name: 'Other' }], repos: [{ id: 'code', name: 'Code', projectId: 'p' }, { id: 'assets', name: 'Assets', projectId: 'p' }, { id: 'outside', name: 'Outside', projectId: 'other' }], sessions }, { storage: { 'cr-project': 'p', 'cr-repo': 'code', 'cr-page': 'board' } });
-  assert.equal(document.querySelectorAll('.task-card').length, 6);
+  assert.equal(document.querySelectorAll('.task-card').length, 5);
+  assert.deepEqual([...document.querySelectorAll('.board-lane')].map(lane => lane.getAttribute('aria-label')), ['Needs attention', 'Working', 'Queued', 'Not started']);
+  assert.equal(document.querySelector('[data-session="review"]'), null);
   assert.equal(document.querySelector('[data-session="outside"]'), null);
   assert.equal(document.querySelectorAll('.lane-attention .task-card').length, 2);
   assert.equal(document.querySelectorAll('.lane-working .task-card').length, 2);
@@ -594,8 +695,8 @@ test('task board shows project-wide work, real blockers, current actions and sta
   assert.equal(card.querySelector('.task-actions'), null);
   assert.match(card.textContent, /Tests finished/);
   const repoFilter = document.querySelector('#board-repo'); repoFilter.value = 'assets'; repoFilter.dispatchEvent(new window.Event('change', { bubbles: true }));
-  assert.equal(document.querySelectorAll('.task-card').length, 3);
-  document.querySelector('[data-session="review"] [data-action="select-session"]').click();
+  assert.equal(document.querySelectorAll('.task-card').length, 2);
+  document.querySelector('[data-session="blocked"] [data-action="select-session"]').click();
   assert.equal(document.querySelector('#repo-select').value, 'assets');
   assert.equal(document.querySelector('#composer').placeholder.includes('Engineering'), true);
   document.querySelector('[data-page="board"]').click();
@@ -605,40 +706,42 @@ test('task board shows project-wide work, real blockers, current actions and sta
   assert.ok(document.querySelector('[data-session="outside"]'));
 });
 
-test('board moves reviewed responses out of the review lane until a revision arrives', async t => {
+test('completed work stays off the board and review decisions remain available from the conversation', async t => {
   const at = new Date().toISOString();
   const session = { id: 'task', title: 'Review me', roleId: 'engineering', accountId: 'codex', provider: 'codex', repoId: 'repo', status: 'idle', updatedAt: at, messages: [{ id: 'first', role: 'assistant', text: 'First result', at }] };
   const { document, calls, tick, update } = await setup(t, { sessions: [session] }, {
-    storage: { 'cr-repo': 'repo', 'cr-page': 'board' },
+    storage: { 'cr-repo': 'repo', 'cr-page': 'board', 'cr-session': 'task' },
     onRequest(url, input) {
       if (url === '/api/sessions/task/changes') return { files: [], total: 0, observedAt: at };
       if (url === '/api/sessions/task/review-result') session.resultReview = { ...input, at };
       return { ok: true };
     }
   });
-  assert.match(document.querySelector('.board-lane.lane-reviewed .task-card').textContent, /Answered/);
-  assert.equal(document.querySelector('.board-lane.lane-review .task-card'), null);
-  assert.equal(document.querySelector('[data-action="results"]'), null);
+  assert.equal(document.querySelector('.task-card'), null);
   session.reviewResultId = 'first';
   await update();
-  document.querySelector('.board-lane.lane-review [data-action="results"]').click();
+  assert.equal(document.querySelector('.task-card'), null);
+  document.querySelector('.suite-brand').click();
+  document.querySelector('[data-action="results"][data-id="task"]').click();
   await tick();
   document.querySelector('[data-decision="changes-requested"]').click();
   await tick();
   assert.equal(document.activeElement.id, 'composer');
   assert.deepEqual(JSON.parse(calls.find(call => call.url.endsWith('/review-result')).options.body), { decision: 'changes-requested', messageId: 'first' });
   document.querySelector('[data-page="board"]').click();
-  assert.match(document.querySelector('.board-lane.lane-reviewed .task-card').textContent, /Changes requested/);
-  assert.equal(document.querySelector('.board-lane.lane-review .task-card'), null);
+  assert.equal(document.querySelector('.task-card'), null);
   session.messages.push({ id: 'second', role: 'assistant', text: 'Revised result', at });
   session.reviewResultId = 'second';
   await update();
-  document.querySelector('.board-lane.lane-review [data-action="results"]').click();
+  assert.equal(document.querySelector('.task-card'), null);
+  document.querySelector('.suite-brand').click();
+  document.querySelector('[data-action="results"][data-id="task"]').click();
   await tick();
   document.querySelector('[data-decision="approved"]').click();
   await tick();
+  assert.match(document.querySelector('#results-page').textContent, /Result approved/);
   document.querySelector('[data-page="board"]').click();
-  assert.match(document.querySelector('.board-lane.lane-reviewed .task-card').textContent, /Approved/);
+  assert.equal(document.querySelector('.task-card'), null);
 });
 
 test('manual project task picks a target repo, keeps its parent and opens the correct draft', async t => {
@@ -844,6 +947,7 @@ test('queued follow-up cards keep their message, attachments and actions togethe
   const { document, calls, tick } = await setup(t, { sessions: [session] }, {
     storage: { 'cr-repo': 'repo', 'cr-session': 'chat' },
     onRequest(url, input) {
+      if (url.endsWith('/followup-edit')) session.followups.find(item => item.id === input.messageId).text = input.text;
       if (url.endsWith('/followup-remove')) session.followups = session.followups.filter(item => item.id !== input.messageId);
       return { ok: true };
     }
@@ -853,6 +957,19 @@ test('queued follow-up cards keep their message, attachments and actions togethe
   assert.equal(cards[0].querySelector('small').textContent, '1 attached image');
   assert.equal(cards[1].querySelector('small'), null);
   assert.equal(cards[0].querySelector('[data-action="followup-steer"]').dataset.message, 'first');
+  const edit = cards[0].querySelector('[aria-label="Edit queued message"]');
+  assert.ok(edit.querySelector('svg[aria-hidden="true"]'));
+  edit.click();
+  const form = document.querySelector('#queued-message-form');
+  assert.equal(form.elements.text.value, 'First paragraph.\n\nSecond paragraph.');
+  form.elements.text.value = 'Updated follow-up';
+  form.querySelector('[type=submit]').click();
+  await tick();
+  const edited = calls.find(call => call.url.endsWith('/followup-edit'));
+  assert.deepEqual(JSON.parse(edited.options.body), { messageId: 'first', text: 'Updated follow-up' });
+  assert.deepEqual([...document.querySelectorAll('.followup-list > li')], cards);
+  assert.equal(cards[0].querySelector('p').textContent, 'Updated follow-up');
+  assert.equal(cards[0].querySelector('small').textContent, '1 attached image');
   cards[1].querySelector('[data-action="followup-remove"]').click();
   await tick();
   const request = calls.find(call => call.url.endsWith('/followup-remove'));
@@ -864,6 +981,10 @@ test('the composer accepts picked and dropped files and sends their bytes', asyn
   const session = { id: 'chat', title: 'Chat', repoId: 'repo', accountId: 'codex', provider: 'codex', roleId: 'pm', status: 'idle', messages: [] };
   const { window, document, calls, tick } = await setup(t, { sessions: [session] }, { storage: { 'cr-repo': 'repo', 'cr-session': 'chat' } });
   const picker = document.querySelector('#composer-image');
+  const attach = document.querySelector('button[aria-label="Attach files"]');
+  assert.equal(attach.title, 'Attach files');
+  assert.equal(attach.textContent.trim(), '');
+  assert.ok(attach.querySelector('svg[aria-hidden="true"]'));
   assert.equal(picker.accept, '');
   const picked = new window.File(['alpha'], 'picked.txt', { type: 'text/plain' });
   Object.defineProperty(picker, 'files', { value: [picked] });

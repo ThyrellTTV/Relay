@@ -18,7 +18,7 @@ export class TaskQueue {
     this.store = store; this.refresh = refresh; this.start = start; this.clock = clock; this.nextRefresh = new Map();
     if (interval) { this.timer = setInterval(() => this.tick(), interval); this.timer.unref(); }
   }
-  add(session, text) {
+  add(session, text, sender) {
     if (session.contextSuccessorId) throw new Error('Open the continuation to queue your next message.');
     if (session.archived) throw new Error('Restore this conversation before queueing work.');
     if (activeStates.has(session.status) || session.queue) throw new Error('Wait for this turn or cancel its existing queued message first.');
@@ -27,6 +27,7 @@ export class TaskQueue {
     if (account.status !== 'connected' || account.login) throw new Error('Finish signing in to the selected account before queueing work.');
     if (session.identityKey && session.identityKey !== account.identityKey) throw new Error('The account identity changed. Create a new conversation.');
     session.queue = { id: id(), text: requireText(text, 'Queued message', 60000), accountIdentity: account.identityKey || null, createdAt: new Date(this.clock()).toISOString(), previousStatus: session.status, state: 'waiting', reason: 'Waiting for an available account and working folder.' };
+    if (sender) session.queue.sender = sender;
     session.status = 'queued';
     recordProgress(this.store, session, { kind: 'waiting', message: `Message queued on ${account.name}. It has not been sent; Relay will wait for confirmed usage and a free working folder.` });
     return session.queue;
@@ -34,6 +35,12 @@ export class TaskQueue {
   pause(session) {
     if (!session.queue) throw new Error('No message is queued.');
     session.queue.state = 'paused'; session.queue.reason = 'Paused by you.'; this.store.save();
+  }
+  edit(session, messageId, text) {
+    const pending = session.queue;
+    if (!pending || pending.id !== messageId) throw new Error('This queued message has already been sent or removed.');
+    pending.text = requireText(text, 'Queued message', 60000);
+    this.store.save();
   }
   resume(session) {
     if (session.archived) throw new Error('Restore this conversation before resuming work.');
@@ -90,7 +97,7 @@ export class TaskQueue {
       // Persist consumption before dispatch. A crash must never replay a message
       // whose provider-side outcome may already have occurred.
       delete session.queue; session.status = 'idle'; this.store.save();
-      try { this.start(session, pending.text); }
+      try { this.start(session, pending.text, pending.sender); }
       catch (error) { session.status = 'error'; this.store.message(session, 'system', `Queued message could not start: ${error.message}`); this.store.save(); }
     }
   }

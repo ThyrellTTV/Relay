@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allowedExternal, isTrustedFrame, hasActiveWork } from '../desktop/policy.mjs';
+import { allowedExternal, isTrustedFrame, hasActiveWork, isRelayInstallerName } from '../desktop/policy.mjs';
 import { trackNotifications } from '../desktop/notifications.mjs';
 
 test('desktop IPC trusts only the local main document', () => {
   const origin = 'http://127.0.0.1:4317';
   assert.equal(isTrustedFrame(`${origin}/`, origin), true);
   for (const url of ['https://evil.example/', `${origin}/api/state`, 'http://127.0.0.1:4318/', 'file:///C:/test.html']) assert.equal(isTrustedFrame(url, origin), false);
+});
+test('the update picker accepts versioned Relay installer filenames', () => {
+  assert.equal(isRelayInstallerName('Relay-Setup-0.9.0.exe'), true);
+  assert.equal(isRelayInstallerName('Relay-Setup-1.0.0-beta.1.exe'), true);
+  for (const name of ['setup.exe', 'Relay-Setup.exe', 'Relay-Setup-1.0.0.exe.lnk', 'Other/Relay-Setup-1.0.0.exe']) assert.equal(isRelayInstallerName(name), false);
 });
 test('external browser opening is restricted to official sign-in and usage sites', () => {
   assert.equal(allowedExternal('https://auth.openai.com/authorize?code_challenge=test'), true);

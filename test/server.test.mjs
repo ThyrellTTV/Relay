@@ -71,7 +71,7 @@ test('independent conversations can work in the same repository at the same time
 });
 
 test('ordinary workspace folders support conversations and queue specialists when the folder is busy', async t => {
-  const { app, post, repo, calls } = await fixture(t);
+  const { app, post, repo, calls, prompts } = await fixture(t);
   const folder = fs.mkdtempSync(path.join(path.dirname(repo), 'plain-'));
   const project = (await post('projects', { name: 'Local project' })).data;
   const registration = await post('repos', { path: folder, projectId: project.id });
@@ -114,6 +114,33 @@ test('ordinary workspace folders support conversations and queue specialists whe
   app.store.find('accounts', account.id).usage = { ordinaryUsageAllowed: true, observedAt: new Date().toISOString(), windows: [] };
   await app.queue.tick();
   assert.deepEqual(calls, [parent.id, task.taskId]);
+  const specialist = app.store.find('sessions', task.taskId);
+  assert.equal(specialist.messages.find(message => message.text === 'Review the folder.').sender, 'control-tower');
+  specialist.status = 'idle';
+  assert.equal((await post(`sessions/${specialist.id}/send`, { text: 'My follow-up', sender: 'control-tower' })).status, 200);
+  assert.equal(specialist.messages.find(message => message.text === 'My follow-up').sender, undefined);
+  app.providers.stop = async () => assert.fail('A PM follow-up must leave the specialist running.');
+  const endpoint = `sessions/${parent.id}`;
+  const file = { kind: 'file', name: 'review.txt', encoded: Buffer.from('new details').toString('base64') };
+  const before = calls.length;
+  assert.deepEqual((await post(`${endpoint}/send`, { text: 'First update' })).data, { ok: true, waitingForFolder: true });
+  assert.deepEqual((await post(`${endpoint}/send`, { text: 'Priority update', attachments: [file] })).data, { ok: true, waitingForFolder: true });
+  const priority = parentSession.followups[1];
+  assert.deepEqual((await post(`${endpoint}/followup-steer`, { messageId: priority.id })).data, { ok: true, waitingForFolder: true });
+  assert.equal(parentSession.followups[0], priority);
+  assert.equal(calls.length, before);
+  assert.equal(specialist.status, 'working');
+  specialist.status = 'idle';
+  app.providers.onTurnFinished(specialist, 'idle');
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1), parent.id);
+  assert.match(prompts.at(-1), /^Priority update/);
+  assert.match(prompts.at(-1), /review\.txt/);
+  assert.deepEqual(parentSession.messages.at(-1).imageIds, priority.imageIds);
+  parentSession.status = 'idle';
+  app.providers.onTurnFinished(parentSession, 'idle');
+  assert.equal(prompts.at(-1), 'First update');
+  assert.deepEqual(parentSession.followups, []);
 });
 
 test('context continuation queues one fresh session with the same routing and injects its handover', async t => {
@@ -138,6 +165,7 @@ test('context continuation queues one fresh session with the same routing and in
   assert.equal(next.contextPredecessorId, chat.id);
   assert.equal(next.remoteId, undefined);
   assert.equal(next.relayToolPermission, undefined);
+  assert.equal(next.messages.find(message => message.role === 'user').sender, 'relay');
   assert.match(prompts[0], /Compare the two options/);
   assert.match(prompts[0], /Pricing remains open/);
   assert.equal((await post(`sessions/${chat.id}/send`, { text: 'Do not resume the old thread' })).status, 400);
@@ -444,6 +472,7 @@ test('project dispatch uses the chosen repository HEAD and rejects repositories 
   assert.equal(dispatched.status, 200);
   assert.equal(dispatched.data.repoId, assetsRepo.id);
   const child = app.store.find('sessions', dispatched.data.taskId);
+  assert.equal(child.messages.find(message => message.role === 'user').sender, 'control-tower');
   assert.equal(child.parentId, pm.id); assert.equal(child.accountId, account.id);
   assert.notEqual(child.cwd, assets);
   assert.equal(fs.readFileSync(path.join(child.cwd, 'owner.txt'), 'utf8'), 'Assets');
@@ -548,10 +577,19 @@ test('refresh wakes a queue and records its user message only at dispatch', asyn
   const session = app.store.find('sessions', createdSession.id);
   await post('sessions/' + session.id + '/queue', { text: 'Just once' });
   assert.equal(session.messages.filter(m => m.role === 'user').length, 0);
+  const queue = { ...session.queue };
+  const edit = `sessions/${session.id}/queue-edit`;
+  assert.equal((await post(edit, { messageId: queue.id, text: 'Updated once' })).status, 200);
+  assert.equal(session.queue.id, queue.id);
+  assert.equal(session.queue.createdAt, queue.createdAt);
+  assert.equal(session.queue.state, queue.state);
+  assert.deepEqual(calls, []);
   app.providers.refresh = async account => { account.usage = { ordinaryUsageAllowed: true, observedAt: new Date().toISOString(), windows: [] }; app.store.save(); };
   await post('accounts/' + account.id + '/refresh', {}); await new Promise(resolve => setImmediate(resolve)); await app.queue.tick();
   assert.deepEqual(calls, [session.id]); assert.equal(session.messages.filter(m => m.role === 'user').length, 1);
-  assert.equal(session.messages.find(m => m.role === 'user').text, 'Just once'); assert.equal(session.queue, undefined);
+  assert.equal(session.messages.find(m => m.role === 'user').text, 'Updated once'); assert.equal(session.queue, undefined);
+  assert.equal((await post(edit, { messageId: queue.id, text: 'Too late' })).status, 400);
+  assert.deepEqual(calls, [session.id]);
 });
 
 
@@ -610,16 +648,21 @@ test('queued follow-ups keep their images and steering sends the selected messag
   assert.equal((await post(endpoint + 'followup', { text: 'Steer with images', attachments })).status, 200);
   assert.deepEqual(prompts, ['Start working']);
   const target = session.followups[1];
+  const imageIds = [...target.imageIds];
+  assert.equal((await post(endpoint + 'followup-edit', { messageId: target.id, text: 'Edited follow-up with images' })).status, 200);
+  assert.equal(session.followups[1].id, target.id);
+  assert.deepEqual(session.followups[1].imageIds, imageIds);
   app.providers.stop = async current => {
     current.status = 'interrupted';
     app.providers.onTurnFinished(current, current.status);
   };
   assert.equal((await post(endpoint + 'followup-steer', { messageId: target.id })).status, 200);
-  assert.deepEqual(prompts, ['Start working', 'Steer with images']);
-  assert.deepEqual(session.messages.find(message => message.text === 'Steer with images').imageIds, target.imageIds);
+  assert.deepEqual(prompts, ['Start working', 'Edited follow-up with images']);
+  assert.deepEqual(session.messages.find(message => message.text === 'Edited follow-up with images').imageIds, imageIds);
+  assert.equal((await post(endpoint + 'followup-edit', { messageId: target.id, text: 'Too late' })).status, 400);
   assert.equal(target.imageIds.length, 2);
   session.status = 'idle';
   app.providers.onTurnFinished(session, 'idle');
-  assert.deepEqual(prompts, ['Start working', 'Steer with images', 'First in queue']);
+  assert.deepEqual(prompts, ['Start working', 'Edited follow-up with images', 'First in queue']);
   assert.equal(session.followups.length, 0);
 });

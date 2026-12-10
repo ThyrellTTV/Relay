@@ -14,8 +14,10 @@ function roleList(scope = projectId) {
   return state.roles.map(role => ({ ...role, ...(overrides[role.id] || {}), projectOverride: Boolean(overrides[role.id]) }));
 }
 let desktopReady = false;
+let desktopUpdateAvailable = false;
 let historyQuery = '', historyScope = 'project', historyRepo = '', historyRole = '', historyArchive = 'active', historyLimit = 50;
 let searchTimer;
+let chatSearch;
 const historyText = message => message.role === 'tool' ? '' : [message.text, message.progress?.evidence].filter(Boolean).join('\n');
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -31,7 +33,7 @@ const subscriptionPlan = account => {
 };
 const badge = provider => `<span class="provider ${provider}">${provider === 'claude' ? '✳' : '◇'} ${providerName(provider)}</span>`;
 const icon = (name, size = 20) => {
-  const paths = { 'chevron-left': '<path d="m15 6-6 6 6 6"/>', 'chevron-right': '<path d="m9 6 6 6-6 6"/>', edit: '<path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z"/>', more: '<circle cx="12" cy="5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="19" r="1" fill="currentColor"/>', archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8M10 12h4"/>', restore: '<path d="M4 8h7M4 8V2M4 8a9 9 0 1 1-1 8"/>', trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>', document: '<path d="M14 3H5v18h14V8ZM14 3v5h5M8 12h8M8 16h6"/>', assign: '<circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M19 8v8M15 12h8"/>', logout: '<path d="M9 4H4v16h5M10 12h11m-4-4 4 4-4 4"/>', star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z"/>', pause: '<path d="M8 5v14M16 5v14"/>', play: '<path d="m7 4 14 8-14 8Z"/>', swap: '<path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/>', open: '<path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/>', pin: '<path d="M9 3h6M10 3v6l-3 4v3h10v-3l-3-4V3M12 16v6"/>', grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>', users: '<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 4v3"/>', settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>', plus: '<path d="M12 5v14M5 12h14"/>', folder: '<path d="M3 7V5h7l2 3h9v12H3Z"/>', send: '<path d="m4 4 17 8-17 8 3-8Zm3 8h14"/>', branch: '<circle cx="6" cy="4" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="20" r="2"/><path d="M6 6v12m12-10c0 6-12 2-12 8"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', refresh: '<path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/>', check: '<path d="m5 12 4 4L19 6"/>', stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>', close: '<path d="m6 6 12 12M6 18 18 6"/>' };
+  const paths = { search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>', paperclip: '<path d="m21 11.5-8.5 8.5a5 5 0 0 1-7.1-7.1l9.1-9.1a3.5 3.5 0 0 1 5 5l-9.2 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/>', 'chevron-left': '<path d="m15 6-6 6 6 6"/>', 'chevron-right': '<path d="m9 6 6 6-6 6"/>', edit: '<path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z"/>', more: '<circle cx="12" cy="5" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="19" r="1" fill="currentColor"/>', archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8M10 12h4"/>', restore: '<path d="M4 8h7M4 8V2M4 8a9 9 0 1 1-1 8"/>', trash: '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>', document: '<path d="M14 3H5v18h14V8ZM14 3v5h5M8 12h8M8 16h6"/>', assign: '<circle cx="9" cy="7" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M19 8v8M15 12h8"/>', logout: '<path d="M9 4H4v16h5M10 12h11m-4-4 4 4-4 4"/>', star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z"/>', pause: '<path d="M8 5v14M16 5v14"/>', play: '<path d="m7 4 14 8-14 8Z"/>', swap: '<path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/>', open: '<path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/>', pin: '<path d="M9 3h6M10 3v6l-3 4v3h10v-3l-3-4V3M12 16v6"/>', grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>', users: '<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 4v3"/>', settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>', plus: '<path d="M12 5v14M5 12h14"/>', folder: '<path d="M3 7V5h7l2 3h9v12H3Z"/>', send: '<path d="m4 4 17 8-17 8 3-8Zm3 8h14"/>', branch: '<circle cx="6" cy="4" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="20" r="2"/><path d="M6 6v12m12-10c0 6-12 2-12 8"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', refresh: '<path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/>', check: '<path d="m5 12 4 4L19 6"/>', stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>', close: '<path d="m6 6 12 12M6 18 18 6"/>' };
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.grid}</svg>`;
 };
 
@@ -48,10 +50,12 @@ function compactControls(root) {
     'logout': ['logout', 'Sign out'], 'imagine-logout': ['logout', 'Sign out of ImagineArt'],
     'make-default': ['star', 'Use as default account'], 'delete-account': ['trash', 'Delete profile'],
     'results': ['document', 'Changes and results'], 'permissions': ['settings', 'Conversation permissions'],
+    'chat-search-open': ['search', 'Search in chat'],
     'select-project': ['folder', 'Open project'], 'save-template': ['document', 'Save task as template'],
     'queue-pause': ['pause', 'Pause queue'], 'queue-resume': ['play', 'Resume queue'],
-    'queue-cancel': ['edit', 'Cancel queue and edit message'], 'account-handoff': ['swap', 'Continue with another account'],
-    'stop': ['stop', 'Stop work']
+    'queue-cancel': ['close', 'Cancel queue and move message to composer'], 'account-handoff': ['swap', 'Continue with another account'],
+    'queue-edit': ['edit', 'Edit queued message'], 'followup-edit': ['edit', 'Edit queued message'],
+    'stop': ['stop', 'Stop work'], 'pick-draft-images': ['paperclip', 'Attach files']
   };
   for (const button of root.querySelectorAll('button')) {
     let spec = actions[button.dataset.action];
@@ -109,8 +113,8 @@ async function refresh() {
     if (projectId && projectId !== '@standalone' && !state.projects.some(project => project.id === projectId)) projectId = '';
     const repos = projectRepos();
     if (!repos.some(repo => repo.id === repoId)) repoId = repos[0]?.id || '';
-    const selected = state.sessions.find(session => session.id === sessionId);
-    if (!selected) sessionId = '';
+    const selected = state.sessions.find(session => session.id === sessionId && session.repoId === repoId);
+    if (!selected) sessionId = page === 'workspace' ? rememberedConversation() : '';
     else if (!notificationTarget && page === 'workspace' && previouslySelected?.id === selected.id && !previouslySelected.contextSuccessorId && selected.contextSuccessorId) {
       sessionId = conversationPages(selected).at(-1).id;
       moveDraft(selected.id, sessionId);
@@ -179,7 +183,7 @@ function sessionRows(items, selectedId) {
     const role = state.roles.find(role => role.id === item.roleId);
     const account = state.accounts.find(account => account.id === item.accountId);
     const parent = state.sessions.find(session => session.id === item.parentId);
-    return `<div data-key="session:${item.id}" style="--session-indent: ${Math.min(depth, 4) * 14}px" class="session-entry ${depth ? 'session-child' : ''} ${selectedId === item.id && page === 'workspace' ? 'selected' : ''}"><button class="session-row ${selectedId === item.id && page === 'workspace' ? 'selected' : ''}" data-action="select-session" data-id="${item.id}" ${parent ? `title="Task for ${esc(parent.title)}"` : ''}><span class="session-initial ${esc(item.roleId)}">${esc(role?.short)}</span><span class="session-copy"><strong>${esc(item.title)}</strong><small>${esc(account?.name || item.accountLabel)} · ${statusNames[item.status] || item.status}</small>${parent && !depth ? `<small class="session-parent-label">Task for ${esc(parent.title)}</small>` : ''}</span><i class="dot ${item.status}"></i></button><button class="session-pin ${item.pinned ? 'pinned' : ''}" data-action="pin-session" data-id="${item.id}" data-pinned="${!item.pinned}" aria-pressed="${Boolean(item.pinned)}" aria-label="${item.pinned ? 'Unpin' : 'Pin'} ${esc(item.title)}" title="${item.pinned ? 'Unpin conversation' : 'Pin conversation'}">${icon('pin', 15)}</button></div>`;
+    return `<div data-key="session:${item.id}" data-session-depth="${Math.min(depth, 4)}" class="session-entry ${depth ? 'session-child' : ''} ${selectedId === item.id && page === 'workspace' ? 'selected' : ''}"><button class="session-row ${selectedId === item.id && page === 'workspace' ? 'selected' : ''}" data-action="select-session" data-id="${item.id}" ${parent ? `title="Task for ${esc(parent.title)}"` : ''}><span class="session-initial ${esc(item.roleId)}">${esc(role?.short)}</span><span class="session-copy"><strong>${esc(item.title)}</strong><small>${esc(account?.name || item.accountLabel)} · ${statusNames[item.status] || item.status}</small>${parent && !depth ? `<small class="session-parent-label">Task for ${esc(parent.title)}</small>` : ''}</span><i class="dot ${item.status}"></i></button><button class="session-pin ${item.pinned ? 'pinned' : ''}" data-action="pin-session" data-id="${item.id}" data-pinned="${!item.pinned}" aria-pressed="${Boolean(item.pinned)}" aria-label="${item.pinned ? 'Unpin' : 'Pin'} ${esc(item.title)}" title="${item.pinned ? 'Unpin conversation' : 'Pin conversation'}">${icon('pin', 15)}</button></div>`;
   }).join('');
 }
 function projectOptions(selected = projectId, standalone = false) {
@@ -190,13 +194,21 @@ function rememberSelection() {
   localStorage.setItem('cr-repo', repoId);
   localStorage.setItem('cr-session', sessionId);
   if (repoId) localStorage.setItem(`cr-project-repo:${projectId}`, repoId);
+  if (page === 'workspace' && sessionId && (repoId || projectId === standaloneScope)) {
+    localStorage.setItem(`cr-repo-session:${repoId}`, sessionId);
+  }
+}
+function rememberedConversation() {
+  if (!repoId && projectId !== standaloneScope) return '';
+  const remembered = localStorage.getItem(`cr-repo-session:${repoId}`);
+  return state.sessions.find(session => session.id === remembered && session.repoId === repoId && !session.archived)?.id || '';
 }
 function selectProject(id) {
   projectId = id; teamScope = null;
   const repos = projectRepos();
   const remembered = localStorage.getItem(`cr-project-repo:${id}`);
   repoId = repos.find(repo => repo.id === remembered)?.id || repos[0]?.id || '';
-  sessionId = ''; page = ['board', 'history', 'templates'].includes(page) ? page : 'workspace'; historyRepo = ''; historyLimit = 50; boardRepo = ''; boardRole = ''; rememberSelection(); render();
+  sessionId = rememberedConversation(); page = ['board', 'history', 'templates'].includes(page) ? page : 'workspace'; historyRepo = ''; historyLimit = 50; boardRepo = ''; boardRole = ''; rememberSelection(); render();
 }
 function conversationPages(session) {
   const byId = new Map(state.sessions.map(item => [item.id, item]));
@@ -216,6 +228,54 @@ function conversationPages(session) {
   const earlier = neighbors('contextPredecessorId', 'contextSuccessorId');
   const later = neighbors('contextSuccessorId', 'contextPredecessorId');
   return [...earlier.reverse(), session, ...later];
+}
+function chatMatches(pages) {
+  const query = chatSearch.query.trim().toLowerCase();
+  if (!query) return [];
+  return pages.flatMap(session => session.messages.filter(message => message.role !== 'tool' &&
+    [message.text, message.progress?.evidence].some(text => text?.toLowerCase().includes(query)))
+    .map(message => ({ sessionId: session.id, messageId: message.id })));
+}
+function chatSearchView(pages) {
+  const matches = chatMatches(pages);
+  const selected = matches.findIndex(match => match.sessionId === chatSearch.match?.sessionId && match.messageId === chatSearch.match.messageId);
+  return `<div class="chat-search" role="search" aria-label="Search in chat">
+    <input id="chat-search-input" type="search" aria-label="Find text in chat" placeholder="Find in chat" maxlength="300" value="${esc(chatSearch.query)}">
+    <span role="status">${matches.length ? (selected < 0 ? `${matches.length} matching messages` : `${selected + 1} of ${matches.length}`) : chatSearch.query.trim() ? 'No matches' : ''}</span>
+    <button class="action-icon" type="button" data-action="chat-search-previous" aria-label="Previous match" title="Previous match" ${matches.length ? '' : 'disabled'}>${icon('chevron-left', 16)}</button>
+    <button class="action-icon" type="button" data-action="chat-search-next" aria-label="Next match" title="Next match" ${matches.length ? '' : 'disabled'}>${icon('chevron-right', 16)}</button>
+    <button class="action-icon" type="button" data-action="chat-search-close" aria-label="Close chat search" title="Close chat search">${icon('close', 16)}</button>
+  </div>`;
+}
+function openChatSearch() {
+  const session = state.sessions.find(item => item.id === sessionId);
+  const rootId = conversationPages(session)[0].id;
+  if (chatSearch?.rootId !== rootId) chatSearch = { rootId, query: '', match: null };
+  render();
+  $('#chat-search-input').focus();
+  $('#chat-search-input').select();
+}
+function closeChatSearch() {
+  chatSearch = undefined;
+  render();
+  $('[data-action="chat-search-open"]')?.focus();
+}
+function moveChatMatch(direction) {
+  const session = state.sessions.find(item => item.id === sessionId);
+  const matches = chatMatches(conversationPages(session));
+  const index = matches.findIndex(match => match.sessionId === chatSearch.match?.sessionId && match.messageId === chatSearch.match.messageId);
+  const next = index < 0 ? (direction < 0 ? matches.length - 1 : 0) : (index + direction + matches.length) % matches.length;
+  chatSearch.match = matches[next];
+  if (chatSearch.match && chatSearch.match.sessionId !== sessionId) openConversation(chatSearch.match.sessionId);
+  else render();
+  const scroller = $('#messages');
+  const target = scroller?.querySelector('.chat-search-current');
+  if (target) {
+    const evidence = target.querySelector('.progress-evidence mark');
+    if (evidence) evidence.closest('details').open = true;
+    scroller.followLatest = false;
+    target.scrollIntoView?.({ block: 'center' });
+  }
 }
 function moveDraft(from, to) {
   if (from === to || drafts.has(to) || draftImages.has(to)) return;
@@ -248,7 +308,7 @@ function render() {
   template.innerHTML = `
     <div class="shell"><header class="topbar"><a class="suite-brand" href="#" data-action="page" data-page="workspace"><img src="/icon.svg" alt="">Relay</a>
       <nav class="suite-tabs" aria-label="Main navigation">${[['workspace', 'grid', 'Workspace'], ['board', 'branch', 'Task board'], ['history', 'clock', 'History'], ['templates', 'grid', 'Templates'], ['projects', 'folder', 'Projects'], ['accounts', 'users', 'Accounts'], ['roles', 'settings', 'Specialists']].map(([key, glyph, title]) => `<button class="suite-tab ${page === key ? 'selected' : ''}" aria-label="${title}" aria-current="${page === key ? 'page' : 'false'}" data-action="page" data-page="${key}">${icon(glyph, 15)}<span>${title}</span></button>`).join('')}</nav><span class="suite-companion">Branchline companion</span></header>
-      <div class="suite-toolbar"><button class="toolbar-button" data-action="new-session">${icon('plus', 16)} New conversation</button><button class="toolbar-button" data-action="add-repo">${icon('folder', 16)} Add repository</button><button class="toolbar-button" data-action="new-standalone">${icon('plus', 16)} Standalone chat</button><span class="toolbar-divider"></span><span class="toolbar-context">${icon('branch', 15)} ${esc(projectId === standaloneScope ? 'Standalone chats' : state.projects.find(project => project.id === projectId)?.name || 'Ungrouped')} ${selectedRepo ? `<span class="separator">/</span> ${esc(selectedRepo.name)}` : ''}</span><button class="toolbar-button toolbar-accounts" data-action="page" data-page="accounts"><i class="dot ${state.accounts.some(account => account.status === 'connected') ? 'connected' : ''}"></i>${state.accounts.length} account${state.accounts.length === 1 ? '' : 's'}</button></div>
+      <div class="suite-toolbar"><button class="toolbar-button" data-action="new-session">${icon('plus', 16)} New conversation</button><button class="toolbar-button" data-action="add-repo">${icon('folder', 16)} Add repository</button><button class="toolbar-button" data-action="new-standalone">${icon('plus', 16)} Standalone chat</button><span class="toolbar-divider"></span><span class="toolbar-context">${icon('branch', 15)} ${esc(projectId === standaloneScope ? 'Standalone chats' : state.projects.find(project => project.id === projectId)?.name || 'Ungrouped')} ${selectedRepo ? `<span class="separator">/</span> ${esc(selectedRepo.name)}` : ''}</span><button class="toolbar-button toolbar-accounts" data-action="page" data-page="accounts"><i class="dot ${state.accounts.some(account => account.status === 'connected') ? 'connected' : ''}"></i>${state.accounts.length} account${state.accounts.length === 1 ? '' : 's'}</button>${desktopUpdateAvailable ? `<button class="toolbar-button" data-action="install-update">${icon('refresh', 16)} Install update</button>` : ''}</div>
     <div class="body-layout">
       <aside class="sidebar"><div class="sidebar-heading">PROJECT<button class="icon-button" title="Add project" aria-label="Add project" data-action="add-project">${icon('plus', 16)}</button></div>
       <div class="repo-select"><select id="project-select" aria-label="Active project">${projectOptions(projectId, true)}</select></div>
@@ -260,7 +320,7 @@ function render() {
       <button class="new-session" data-action="new-session">${icon('plus', 17)} New conversation</button>
       <div class="session-list">${work.length ? `${pinned.length ? `<div class="session-group-label">${icon('pin', 12)} PINNED <span>${pinned.filter(({ item }) => item.pinned).length}</span></div>${sessionRows(pinned, latestId)}${recent.length ? '<div class="session-group-label">RECENT</div>' : ''}` : ''}${sessionRows(recent, latestId)}` : filter && repoSessions.length ? '<p class="sidebar-empty">No conversations for this specialist.<br><button class="text-button" data-action="clear-specialist-filter">Show all specialists</button></p>' : '<p class="sidebar-empty">Conversations and specialist tasks will live here.</p>'}</div>
       <div class="sidebar-footer"><div class="sidebar-heading">YOUR TEAM<button class="icon-button" title="Configure specialists" data-action="page" data-page="roles">${icon('settings', 15)}</button></div>${state.roles.map(role => `<button class="team-row" data-action="new-session" data-role="${role.id}"><span class="tiny-initial ${role.id}">${role.short}</span>${esc(role.name)}<span class="team-plus">+</span></button>`).join('')}</div></aside>
-      ${page === 'history' ? historyPage() : page === 'templates' ? templatesPage() : page === 'results' && session ? resultsPage(session) : page === 'board' ? taskBoard() : page === 'accounts' ? accountsPage() : page === 'projects' ? projectsPage() : page === 'roles' ? rolesPage() : `<main class="workspace">${session && session.repoId === repoId && (repoId || projectId === standaloneScope) ? conversation(session, conversationPagination(session, pages, 'compact') + relatedConversations(pages.at(-1), currentSessions, completed, 'compact')) : welcome(selectedRepo, repoSessions.length)}</main><aside class="inspector">${inspector(session?.repoId === repoId ? session : null, pages, session?.repoId === repoId ? relatedConversations(pages.at(-1), currentSessions, completed, 'inspector') : '')}</aside>`}
+      ${page === 'history' ? historyPage() : page === 'templates' ? templatesPage() : page === 'results' && session ? resultsPage(session) : page === 'board' ? taskBoard() : page === 'accounts' ? accountsPage() : page === 'projects' ? projectsPage() : page === 'roles' ? rolesPage() : `<main class="workspace">${session && session.repoId === repoId && (repoId || projectId === standaloneScope) ? conversation(session, pages, conversationPagination(session, pages, 'compact') + relatedConversations(pages.at(-1), currentSessions, completed, 'compact')) : welcome(selectedRepo, repoSessions.length)}</main><aside class="inspector">${inspector(session?.repoId === repoId ? session : null, pages, session?.repoId === repoId ? relatedConversations(pages.at(-1), currentSessions, completed, 'inspector') : '')}</aside>`}
     </div><footer class="statusbar"><span>${state.sessions.filter(active).length} working / ${state.sessions.filter(item => item.queue).length} queued <span class="separator">/</span> ${state.sessions.filter(item => item.status === 'approval').length} need your attention</span><span>${esc(session?.cwd || selectedRepo?.path || (projectId === standaloneScope ? 'Standalone chats' : 'Add a repository to get started'))}<span class="separator">/</span> Europe/Amsterdam</span></footer></div>`;
   compactControls(template.content);
   patchChildren($('#app'), template.content);
@@ -351,12 +411,7 @@ function boardStatus(session) {
   if (progress?.progress.kind === 'blocked') return { lane: 'attention', label: 'Blocker reported', summary, detail: active(session) ? 'The agent reported a blocker; its turn is still active.' : 'The agent reported this blocker. Review it before continuing.' };
   if (active(session)) return { lane: 'working', label: statusNames[session.status], summary };
   if (jobs.some(job => ['generating', 'saving'].includes(job.status))) return { lane: 'working', label: 'Image in progress', summary: 'ImagineArt is generating or saving the requested image.' };
-  const result = reviewableResult(session);
-  if (result && session.resultReview && session.resultReview.messageId === result.id) {
-    return { lane: 'reviewed', label: session.resultReview.decision === 'approved' ? 'Approved' : 'Changes requested', summary };
-  }
-  if (result) return { lane: 'review', label: 'Changes ready', summary: result.text, detail: 'Review the checkout changes and evidence.' };
-  if (own.some(message => message.role === 'assistant' && message.text)) return { lane: 'reviewed', label: 'Answered', summary };
+  if (reviewableResult(session) || own.some(message => message.role === 'assistant' && message.text)) return null;
   return { lane: 'ready', label: 'Ready to start', summary };
 }
 function durationBetween(start, end = Date.now()) {
@@ -374,10 +429,10 @@ function taskBoard() {
   const repos = projectRepos();
   if (!repos.some(repo => repo.id === boardRepo)) boardRepo = '';
   const sessions = state.sessions.filter(session => !session.archived && repos.some(repo => repo.id === session.repoId) && (!boardRepo || session.repoId === boardRepo) && (!boardRole || session.roleId === boardRole));
-  const entries = sessions.map(session => ({ session, status: boardStatus(session) })).sort((a, b) => b.session.updatedAt.localeCompare(a.session.updatedAt));
-  const lanes = [['attention', 'Needs attention'], ['working', 'Working'], ['queued', 'Queued'], ['review', 'Ready for review'], ['ready', 'Not started'], ['reviewed', 'Reviewed & answered']];
+  const entries = sessions.map(session => ({ session, status: boardStatus(session) })).filter(entry => entry.status).sort((a, b) => b.session.updatedAt.localeCompare(a.session.updatedAt));
+  const lanes = [['attention', 'Needs attention'], ['working', 'Working'], ['queued', 'Queued'], ['ready', 'Not started']];
   const project = state.projects.find(item => item.id === projectId);
-  return `<main class="task-board" id="task-board"><div class="page-heading"><div><div class="eyebrow">PROJECT OVERVIEW</div><h1>${esc(project?.name || 'Ungrouped repositories')}</h1><p>Live work across ${repos.length} repositories. Open a conversation to respond or review its result.</p></div><button class="primary" data-action="new-session" data-role="pm">${icon('plus', 16)} New control tower</button></div>
+  return `<main class="task-board" id="task-board"><div class="page-heading"><div><div class="eyebrow">PROJECT OVERVIEW</div><h1>${esc(project?.name || 'Ungrouped repositories')}</h1><p>Live work across ${repos.length} repositories. Open a conversation to respond.</p></div><button class="primary" data-action="new-session" data-role="pm">${icon('plus', 16)} New control tower</button></div>
     <div class="board-filters"><label>Repository<select id="board-repo"><option value="">All repositories</option>${repos.map(repo => `<option value="${repo.id}" ${boardRepo === repo.id ? 'selected' : ''}>${esc(repo.name)}</option>`).join('')}</select></label><label>Specialist<select id="board-role"><option value="">All specialists</option>${state.roles.map(role => `<option value="${role.id}" ${boardRole === role.id ? 'selected' : ''}>${esc(role.name)}</option>`).join('')}</select></label><span>${entries.length} conversations</span></div>
     ${!projectId ? '<p class="board-note">Ungrouped repositories are shown together here. Cross-repository delegation requires a named project.</p>' : ''}
     <div class="board-lanes">${lanes.map(([key, title]) => {
@@ -395,7 +450,7 @@ function taskCard(session, status) {
   return `<article class="task-card" data-key="task:${session.id}" data-session="${session.id}"><div class="task-card-top"><span>${esc(repo?.name)}</span><span class="task-state">${esc(status.label)}</span></div><button class="task-title" data-action="select-session" data-id="${session.id}">${esc(session.title)}</button><div class="task-routing"><strong>${esc(role?.name)}</strong><span>${esc(account?.name || session.accountLabel)} / ${providerName(session.provider)}</span><small>${esc(session.model || 'Provider default')}</small></div><p class="task-summary">${esc(status.summary.slice(0, 500))}</p>${status.detail ? `<p class="board-note">${esc(status.detail)}</p>` : ''}
     ${actions.length ? `<div class="task-actions"><span>CURRENT ACTION${actions.length > 1 ? 'S' : ''}</span>${actions.map(action => `<p title="${esc(action.label)}">${esc(action.label)}</p>`).join('')}</div>` : active(session) && !session.approval ? '<p class="board-note">Waiting for the next provider update.</p>' : ''}
     <div class="task-times">${session.runStartedAt && (active(session) || session.runFinishedAt) ? `<span>${active(session) ? 'Elapsed' : 'Last run'} <strong data-elapsed-start="${esc(session.runStartedAt)}" data-elapsed-end="${esc(session.runFinishedAt || (!active(session) ? session.lastEventAt || session.updatedAt : ''))}"></strong></span>` : '<span>Run duration unavailable</span>'}<span title="${esc(updated ? date(updated) : '')}">Last update <strong data-last-update="${esc(updated || session.createdAt)}"></strong></span></div>
-    <div class="task-card-links">${status.lane === 'review' || (status.lane === 'reviewed' && reviewableResult(session)) ? `<button class="subtle" data-action="results" data-id="${session.id}">Review result</button>` : ''}<button class="subtle" data-action="select-session" data-id="${session.id}">${status.lane === 'attention' ? 'Open & respond' : 'Open conversation'}</button>${parent ? `<button class="text-button" data-action="select-session" data-id="${parent.id}">Parent: ${esc(parent.title)}</button>` : session.roleId === 'pm' && !session.standalone ? `<button class="text-button" data-action="new-session" data-parent="${session.id}">Assign task</button>` : ''}</div></article>`;
+    <div class="task-card-links"><button class="subtle" data-action="select-session" data-id="${session.id}">${status.lane === 'attention' ? 'Open & respond' : 'Open conversation'}</button>${parent ? `<button class="text-button" data-action="select-session" data-id="${parent.id}">Parent: ${esc(parent.title)}</button>` : session.roleId === 'pm' && !session.standalone ? `<button class="text-button" data-action="new-session" data-parent="${session.id}">Assign task</button>` : ''}</div></article>`;
 }
 function welcome(repo, sessionCount) {
   const pendingSteps = [
@@ -425,8 +480,10 @@ function followupView(session) {
         <p>${esc(item.text)}</p>
         <div class="followup-footer">
           ${imageCount ? `<small>${imageCount} attached ${attachmentLabel}${imageCount === 1 ? '' : 's'}</small>` : ''}
+          ${item.waitForFolder ? '<small>Waiting for the shared folder</small>' : ''}
           <div class="queue-actions">
-            <button type="button" class="subtle" data-action="followup-steer" data-id="${session.id}" data-message="${item.id}" ${blocked ? 'disabled' : ''} title="${steering ? 'Stop the current turn and send this follow-up next' : 'Send this follow-up now'}">${steering ? 'Steer' : 'Send now'}</button>
+            <button type="button" class="subtle" data-action="followup-edit" data-id="${session.id}" data-message="${item.id}">Edit queued message</button>
+            <button type="button" class="subtle" data-action="followup-steer" data-id="${session.id}" data-message="${item.id}" ${blocked ? 'disabled' : ''} title="${steering ? 'Stop the current turn and send this follow-up next' : item.waitForFolder ? 'Send this follow-up first when the folder is free' : 'Send this follow-up now'}">${steering ? 'Steer' : item.waitForFolder ? 'Send next' : 'Send now'}</button>
             <button type="button" class="text-button" data-action="followup-remove" data-id="${session.id}" data-message="${item.id}">Remove</button>
           </div>
         </div>
@@ -455,16 +512,20 @@ function conversationPagination(session, pages, layout) {
 function sessionHasGit(session) {
   return !session.standalone && state.repos.find(repo => repo.id === session.repoId)?.git !== false;
 }
-function conversation(session, pagination) {
+function conversation(session, pages, pagination) {
+  const searching = chatSearch?.rootId === pages[0].id;
+  const query = searching ? chatSearch.query.trim() : '';
+  const currentMatch = searching && chatSearch.match?.sessionId === session.id ? chatSearch.match.messageId : null;
   const composerBlocked = session.archived || session.queue || session.accountDeleted || session.contextSuccessorId;
   const account = state.accounts.find(account => account.id === session.accountId);
   const role = state.roles.find(role => role.id === session.roleId);
-  return `<div class="workspace-heading"><div><div class="eyebrow">${esc(role?.name)} ${session.parentId ? '· SPECIALIST TASK' : ''}</div><h1>${esc(session.title)}</h1><div class="conversation-meta">${badge(session.provider)}<span>${esc(account?.name || session.accountLabel)}</span><span>·</span><span>${esc(session.model || 'Provider default')}</span></div></div><div class="heading-actions"><button class="subtle" data-action="rename-session" data-id="${session.id}">Rename</button><button class="subtle" ${session.standalone ? 'hidden' : ''} data-action="results" data-id="${session.id}">Changes & results</button><button class="subtle" data-action="permissions" data-id="${session.id}" aria-label="Conversation permissions">${icon('settings', 16)}</button><button class="subtle" ${session.standalone ? 'hidden' : ''} data-action="new-session" data-parent="${session.id}" ${session.archived ? 'disabled' : ''}>${icon('plus', 16)} Assign task</button><button class="icon-button" title="Open working folder in Branchline" aria-label="Open in Branchline" ${sessionHasGit(session) ? '' : 'hidden'} data-action="branchline" data-id="${session.id}">${icon('branch')}</button><details class="conversation-menu"><summary class="action-icon" title="More conversation actions" aria-label="More conversation actions">${icon('more', 18)}</summary><div><button class="text-button" ${session.standalone ? 'hidden' : ''} data-action="save-template" data-id="${session.id}">Save task as template</button><button class="text-button" data-action="archive-session" data-id="${session.id}" data-archived="${!session.archived}">${session.archived ? 'Restore conversation' : 'Archive conversation'}</button></div></details></div></div>
+  return `<div class="workspace-heading"><div><div class="eyebrow">${esc(role?.name)} ${session.parentId ? '· SPECIALIST TASK' : ''}</div><h1>${esc(session.title)}</h1><div class="conversation-meta">${badge(session.provider)}<span>${esc(account?.name || session.accountLabel)}</span><span>·</span><span>${esc(session.model || 'Provider default')}</span></div></div><div class="heading-actions"><button class="subtle" type="button" data-action="chat-search-open">Search in chat</button><button class="subtle" data-action="rename-session" data-id="${session.id}">Rename</button><button class="subtle" ${session.standalone ? 'hidden' : ''} data-action="results" data-id="${session.id}">Changes & results</button><button class="subtle" data-action="permissions" data-id="${session.id}" aria-label="Conversation permissions">${icon('settings', 16)}</button><button class="subtle" ${session.standalone ? 'hidden' : ''} data-action="new-session" data-parent="${session.id}" ${session.archived ? 'disabled' : ''}>${icon('plus', 16)} Assign task</button><button class="icon-button" title="Open working folder in Branchline" aria-label="Open in Branchline" ${sessionHasGit(session) ? '' : 'hidden'} data-action="branchline" data-id="${session.id}">${icon('branch')}</button><details class="conversation-menu"><summary class="action-icon" title="More conversation actions" aria-label="More conversation actions">${icon('more', 18)}</summary><div><button class="text-button" ${session.standalone ? 'hidden' : ''} data-action="save-template" data-id="${session.id}">Save task as template</button><button class="text-button" data-action="archive-session" data-id="${session.id}" data-archived="${!session.archived}">${session.archived ? 'Restore conversation' : 'Archive conversation'}</button></div></details></div></div>
     ${pagination}
-    <div class="messages" id="messages" data-key="messages:${session.id}">${!session.messages.length ? `<div class="chat-empty"><span class="large-initial ${session.roleId}">${role?.short}</span><h2>${esc(role?.name)} is ready.</h2><p>Connected to ${esc(account?.name)}.<br>Describe the task and what a good result looks like.</p></div>` : session.messages.map(message => messageView(message, session)).join('')}${active(session) ? `<div class="working-indicator"><i class="dot working"></i>${session.status === 'approval' ? 'Waiting for your response below' : `${providerName(session.provider)} is working…`}</div>` : ''}</div>
+    ${searching ? chatSearchView(pages) : ''}
+    <div class="messages" id="messages" data-key="messages:${session.id}">${!session.messages.length ? `<div class="chat-empty"><span class="large-initial ${session.roleId}">${role?.short}</span><h2>${esc(role?.name)} is ready.</h2><p>Connected to ${esc(account?.name)}.<br>Describe the task and what a good result looks like.</p></div>` : session.messages.map(message => messageView(message, session, query, message.id === currentMatch)).join('')}${active(session) ? `<div class="working-indicator"><i class="dot working"></i>${session.status === 'approval' ? 'Waiting for your response below' : `${providerName(session.provider)} is working…`}</div>` : ''}</div>
     ${session.contextPredecessorId ? `<div class="queue-panel" data-key="context-handover:${session.id}"><details><summary>Context handover</summary><pre>${esc(session.contextHandover)}</pre></details></div>` : ''}
     ${session.archived ? `<div class="archive-notice"><span>Archived. Restore this conversation to send messages. History and working files are preserved.</span><button class="subtle" data-action="archive-session" data-id="${session.id}" data-archived="false">Restore</button></div>` : session.contextSuccessorId ? '' : queueView(session, account)}${followupView(session)}${imageJobsView(session)}${session.approval ? approvalView(session.approval, session.pendingApprovals?.length || 1) : ''}
-    <div class="composer-area" ${session.contextSuccessorId ? 'hidden' : ''} data-key="composer:${session.id}">${session.parentId ? `<button class="handoff-button" data-action="handoff" data-id="${session.id}">Send latest result to parent session</button>` : ''}<form id="composer-form" class="composer">${draftImagePreviews(session)}<textarea id="composer" ${composerBlocked ? 'disabled' : ''} rows="3" placeholder="${session.status === 'waiting' ? 'Usage limit reached. Refresh your account before retrying.' : `Message ${esc(role?.name)}…`}" aria-label="Message">${esc(drafts.get(session.id) || '')}</textarea><div class="composer-toolbar"><span>${icon('folder', 14)} ${esc(state.repos.find(repo => repo.id === session.repoId)?.name)} ${session.branch ? '· isolated worktree' : '· shared working folder'}</span>${!composerBlocked ? `<button class="subtle" type="button" data-action="pick-draft-images" title="Choose files or drop them into this chat">Attach files</button><input type="file" id="composer-image" hidden multiple>` : ''}${active(session) ? `<button type="submit" class="subtle" name="followup">Queue follow-up</button><button class="stop-button" type="button" data-action="stop" data-id="${session.id}">${icon('stop', 15)} Stop</button>` : `<button class="subtle" type="submit" name="queue" ${session.archived || session.queue || session.accountDeleted ? 'disabled' : ''}>Queue when available</button><button class="send-button" type="submit" ${session.archived || session.queue || session.accountDeleted ? 'disabled' : ''} title="Send message">${icon('send', 18)}<span>Send</span></button>`}</div></form><div class="composer-note">${active(session) ? 'Queue a follow-up to send after this turn. ' : 'Enter to send'} · Shift + Enter for a new line · Account is fixed for this conversation</div></div>`;
+    <div class="composer-area" ${session.contextSuccessorId ? 'hidden' : ''} data-key="composer:${session.id}">${session.parentId ? `<button class="handoff-button" data-action="handoff" data-id="${session.id}">Send latest result to parent session</button>` : ''}<form id="composer-form" class="composer">${draftImagePreviews(session)}<textarea id="composer" ${composerBlocked ? 'disabled' : ''} rows="3" placeholder="${session.status === 'waiting' ? 'Usage limit reached. Refresh your account before retrying.' : `Message ${esc(role?.name)}…`}" aria-label="Message">${esc(drafts.get(session.id) || '')}</textarea><div class="composer-toolbar"><span>${icon('folder', 14)} ${esc(state.repos.find(repo => repo.id === session.repoId)?.name)} ${session.branch ? '· isolated worktree' : '· shared working folder'}</span>${!composerBlocked ? `<button class="subtle" type="button" data-action="pick-draft-images">Attach files</button><input type="file" id="composer-image" hidden multiple>` : ''}${active(session) ? `<button type="submit" class="subtle" name="followup">Queue follow-up</button><button class="stop-button" type="button" data-action="stop" data-id="${session.id}">${icon('stop', 15)} Stop</button>` : `<button class="subtle" type="submit" name="queue" ${session.archived || session.queue || session.accountDeleted ? 'disabled' : ''}>Queue when available</button><button class="send-button" type="submit" ${session.archived || session.queue || session.accountDeleted ? 'disabled' : ''} title="Send message">${icon('send', 18)}<span>Send</span></button>`}</div></form><div class="composer-note">${active(session) ? 'Queue a follow-up to send after this turn. ' : 'Enter to send'} · Shift + Enter for a new line · Account is fixed for this conversation</div></div>`;
 }
 function queueView(session, account) {
   if (!session.queue) {
@@ -472,19 +533,23 @@ function queueView(session, account) {
     return low || session.status === 'waiting' ? `<div class="queue-panel"><p>Included usage is low or exhausted on ${esc(account?.name)}. Queue an unsent message to wait for confirmed availability.</p><button class="text-button" data-action="account-handoff" data-id="${session.id}" ${active(session) ? 'disabled' : ''}>Use another account</button></div>` : '';
   }
   const queued = session.queue;
-  return `<section class="queue-panel" data-key="queued:${queued.id}" aria-label="Queued message"><strong>${queued.state === 'paused' ? 'Queue paused' : 'Queued'} / ${esc(account?.name || session.accountLabel)}</strong><p>${esc(queued.reason)}</p>${queued.retryAt ? `<p>Next provider reset: ${date(queued.retryAt)}</p>` : ''}<details><summary>Unsent message</summary><pre>${esc(queued.text)}</pre></details><div class="queue-actions"><button class="subtle" data-action="queue-${queued.state === 'paused' ? 'resume' : 'pause'}" data-id="${session.id}">${queued.state === 'paused' ? 'Resume queue' : 'Pause queue'}</button><button class="subtle" data-action="queue-cancel" data-id="${session.id}">Cancel & edit</button><button class="text-button" data-action="account-handoff" data-id="${session.id}">Use another account</button></div><small>Sends on this account after a fresh usage check and when the working folder is free. Reopening Relay pauses queued work until you resume it.</small></section>`;
+  return `<section class="queue-panel" data-key="queued:${queued.id}" aria-label="Queued message"><strong>${queued.state === 'paused' ? 'Queue paused' : 'Queued'} / ${esc(account?.name || session.accountLabel)}</strong><p>${esc(queued.reason)}</p>${queued.retryAt ? `<p>Next provider reset: ${date(queued.retryAt)}</p>` : ''}<details><summary>Unsent message</summary><pre>${esc(queued.text)}</pre></details><div class="queue-actions"><button class="subtle" type="button" data-action="queue-edit" data-id="${session.id}" data-message="${queued.id}">Edit queued message</button><button class="subtle" data-action="queue-${queued.state === 'paused' ? 'resume' : 'pause'}" data-id="${session.id}">${queued.state === 'paused' ? 'Resume queue' : 'Pause queue'}</button><button class="subtle" data-action="queue-cancel" data-id="${session.id}">Cancel & edit</button><button class="text-button" data-action="account-handoff" data-id="${session.id}">Use another account</button></div><small>Sends on this account after a fresh usage check and when the working folder is free. Reopening Relay pauses queued work until you resume it.</small></section>`;
 }
-function messageView(message, session) {
-  if (message.role === 'progress' && message.progress) return progressView(message);
+function messageView(message, session, query, selected) {
+  const matchClass = selected ? ' chat-search-current' : '';
+  if (message.role === 'progress' && message.progress) return progressView(message, query, matchClass);
   if (message.role === 'tool') return `<details data-key="message:${message.id}" class="tool-message"><summary>${icon('check', 14)} ${esc(message.text)}</summary><pre>${esc(message.detail)}</pre></details>`;
-  if (message.role === 'system') return `<div data-key="message:${message.id}" class="system-message">${esc(message.text)}</div>`;
-  return `<article data-key="message:${message.id}" class="message ${message.role} ${session.roleId === 'pm' ? 'control-tower' : ''}"><div class="message-heading"><strong>${message.role === 'user' ? 'You' : message.role === 'handoff' ? 'Specialist result' : esc(state.roles.find(role => role.id === session.roleId)?.name || providerName(session.provider))}</strong><time>${date(message.at)}</time></div><div class="message-text">${esc(message.text)}</div>${imageAttachments(message)}${message.sourceSessionId ? `<button class="text-button" data-action="select-session" data-id="${message.sourceSessionId}">View task</button>` : ''}</article>`;
+  if (message.role === 'system') return `<div data-key="message:${message.id}" class="system-message${matchClass}">${marked(message.text, query)}</div>`;
+  const inputAuthor = message.sender === 'control-tower' ? 'Control tower' : message.sender === 'relay' ? 'Relay' : 'You';
+  const author = message.role === 'user' ? inputAuthor : message.role === 'handoff' ? 'Specialist result'
+    : state.roles.find(role => role.id === session.roleId)?.name || providerName(session.provider);
+  return `<article data-key="message:${message.id}" class="message ${message.role} ${session.roleId === 'pm' ? 'control-tower' : ''}${matchClass}"><div class="message-heading"><strong>${esc(author)}</strong><time>${date(message.at)}</time></div><div class="message-text">${marked(message.text, query)}</div>${imageAttachments(message)}${message.sourceSessionId ? `<button class="text-button" data-action="select-session" data-id="${message.sourceSessionId}">View task</button>` : ''}</article>`;
 }
-function progressView(message) {
+function progressView(message, query, matchClass) {
   const progress = message.progress;
   const labels = { sent: 'JOB SENT', started: 'STARTED', confirmed: 'CONFIRMED', progress: 'IN PROGRESS', checkpoint_passed: 'CHECKPOINT PASSED', blocked: 'BLOCKED', needs_input: 'NEEDS YOU', result_ready: 'RESPONSE READY', review_ready: 'READY FOR REVIEW', waiting: 'WAITING', stopped: 'STOPPED', error: 'ATTENTION' };
   const kind = Object.hasOwn(labels, progress.kind) ? progress.kind : 'progress';
-  return `<article data-key="message:${message.id}" class="progress-card ${kind}"><div class="progress-card-heading"><span class="progress-badge">${labels[kind]}</span><strong>${esc(progress.roleName)}</strong><time>${date(message.at)}</time></div><p class="progress-summary">${esc(message.text)}</p>${progress.evidence ? `<details class="progress-evidence"><summary>Checkpoint evidence (reported)</summary><pre>${esc(progress.evidence)}</pre></details>` : ''}<div class="progress-card-footer"><span>${progress.source === 'agent' ? 'Agent update' : 'Relay status'}</span>${message.sourceSessionId ? `<button class="text-button" data-action="select-session" data-id="${esc(message.sourceSessionId)}">View task · ${esc(progress.taskTitle)}</button>` : ''}</div></article>`;
+  return `<article data-key="message:${message.id}" class="progress-card ${kind}${matchClass}"><div class="progress-card-heading"><span class="progress-badge">${labels[kind]}</span><strong>${esc(progress.roleName)}</strong><time>${date(message.at)}</time></div><p class="progress-summary">${marked(message.text, query)}</p>${progress.evidence ? `<details class="progress-evidence"><summary>Checkpoint evidence (reported)</summary><pre>${marked(progress.evidence, query)}</pre></details>` : ''}<div class="progress-card-footer"><span>${progress.source === 'agent' ? 'Agent update' : 'Relay status'}</span>${message.sourceSessionId ? `<button class="text-button" data-action="select-session" data-id="${esc(message.sourceSessionId)}">View task · ${esc(progress.taskTitle)}</button>` : ''}</div></article>`;
 }
 function safeImageUrl(image) {
   try { const url = new URL(image.url, location.origin); return url.origin === location.origin && url.pathname === `/api/images/${image.id}` ? url.pathname + url.search : ''; } catch { return ''; }
@@ -545,7 +610,7 @@ function resultsPage(session) {
   const result = reviewableResult(session);
   const response = session.messages.findLast(message => ['assistant', 'handoff'].includes(message.role) && message.text);
   const review = result && session.resultReview?.messageId === result.id ? session.resultReview : null;
-  const canReview = Boolean(result?.id) && !session.archived && ['review', 'reviewed'].includes(boardStatus(session).lane);
+  const canReview = Boolean(result?.id) && !session.archived && boardStatus(session) === null;
   const checks = session.messages.filter(message => message.progress?.kind === 'checkpoint_passed');
   const images = [...new Set(session.messages.flatMap(message => message.imageIds || []))];
   const children = state.sessions.filter(child => child.parentId === session.id);
@@ -635,6 +700,7 @@ function rolesPage() {
 }
 function marked(text, query) {
   if (!query) return esc(text);
+  text = String(text ?? '');
   const at = text.toLowerCase().indexOf(query.toLowerCase());
   return at < 0 ? esc(text) : `${esc(text.slice(0, at))}<mark>${esc(text.slice(at, at + query.length))}</mark>${esc(text.slice(at + query.length))}`;
 }
@@ -735,6 +801,20 @@ function addRepo(selectedProject = projectId) {
 }
 async function action(button) {
   const { action: command, id, role, parent, credit } = button.dataset;
+  if (command === 'queue-edit' || command === 'followup-edit') {
+    const session = state.sessions.find(item => item.id === id);
+    const pending = command === 'queue-edit' ? session?.queue : session?.followups?.find(item => item.id === button.dataset.message);
+    if (!pending || pending.id !== button.dataset.message) throw new Error('This queued message has already been sent or removed.');
+    modal('Edit queued message', `<label>Message<textarea name="text" rows="7" maxlength="60000" ${pending.imageIds?.length ? '' : 'required'}>${esc(pending.text)}</textarea></label>${buttons('Save changes')}`, 'queued-message-form');
+    const form = $('#queued-message-form');
+    Object.assign(form.dataset, { sessionId: id, messageId: pending.id, command });
+    form.elements.text.focus();
+    return;
+  }
+  if (command === 'chat-search-open') return openChatSearch();
+  if (command === 'chat-search-close') return closeChatSearch();
+  if (command === 'chat-search-next' || command === 'chat-search-previous') return moveChatMatch(command === 'chat-search-next' ? 1 : -1);
+  if (command === 'install-update') return window.controlRoomDesktop.installUpdate();
   if (command === 'pick-draft-images') return $('#composer-image')?.click();
   if (command === 'history-more') { historyLimit += 50; return render(); }
   if (command === 'new-template') return editTemplate();
@@ -816,7 +896,8 @@ async function action(button) {
       return;
     }
     if (['followup-steer', 'followup-remove'].includes(command)) {
-      await request(`sessions/${id}/${command}`, { messageId: button.dataset.message });
+      const result = await request(`sessions/${id}/${command}`, { messageId: button.dataset.message });
+      if (result.waitingForFolder) toast('Queued for the Control tower when the shared folder is free.');
     }
     if (['queue-pause', 'queue-resume', 'queue-cancel'].includes(command)) {
       const queuedText = state.sessions.find(session => session.id === id)?.queue?.text;
@@ -901,7 +982,7 @@ document.addEventListener('change', event => {
   if (event.target.id === 'board-role') { boardRole = event.target.value; render(); }
   if (event.target.id === 'specialist-filter') { localStorage.setItem(`cr-specialist-filter:${repoId}`, event.target.value); render(); }
   if (event.target.id === 'project-select') selectProject(event.target.value);
-  if (event.target.id === 'repo-select') { repoId = event.target.value; sessionId = ''; page = 'workspace'; rememberSelection(); render(); }
+  if (event.target.id === 'repo-select') { repoId = event.target.value; sessionId = rememberedConversation(); page = 'workspace'; rememberSelection(); render(); }
   if (event.target.id === 'task-repo') updateTaskWorktree(event.target.value);
   if (event.target.matches('#session-form [name=worktree]')) event.target.dataset.preference = String(event.target.checked);
   if (event.target.id === 'task-account') { $('#task-model').value = ''; modelOptions(event.target.value); }
@@ -913,6 +994,11 @@ document.addEventListener('change', event => {
 });
 document.addEventListener('input', event => {
   if (event.target.id === 'composer') drafts.set(sessionId, event.target.value);
+  if (event.target.id === 'chat-search-input' && !event.isComposing) {
+    chatSearch.query = event.target.value;
+    chatSearch.match = null;
+    moveChatMatch(1);
+  }
   if (event.target.id === 'history-search') { historyQuery = event.target.value; historyLimit = 50; clearTimeout(searchTimer); searchTimer = setTimeout(() => { if (page === 'history') render(); }, 120); }
 });
 async function addDraftAttachments(files) {
@@ -962,6 +1048,21 @@ document.addEventListener('drop', event => {
   if ($('#composer-image') && !$('#modal').open) addDraftAttachments(Array.from(event.dataTransfer.files));
 });
 document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !$('#modal').open && $('[data-action="chat-search-open"]')) {
+    event.preventDefault();
+    openChatSearch();
+    return;
+  }
+  if (event.key === 'Escape' && $('#chat-search-input') && !$('#modal').open) {
+    event.preventDefault();
+    closeChatSearch();
+    return;
+  }
+  if (event.target.id === 'chat-search-input' && event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    moveChatMatch(event.shiftKey ? -1 : 1);
+    return;
+  }
   if (event.key === 'Escape') { const menu = document.querySelector('.conversation-menu[open]'); if (menu) { menu.open = false; menu.querySelector('summary').focus(); event.preventDefault(); } }
   if (event.target.id === 'composer' && event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!active(state.sessions.find(s => s.id === sessionId)) && !state.sessions.find(s => s.id === sessionId)?.queue && !state.sessions.find(s => s.id === sessionId)?.archived) $('#composer-form').requestSubmit(); }
 });
@@ -975,6 +1076,10 @@ document.addEventListener('submit', async event => {
   const submit = form.querySelector('[type=submit]');
   if (submit) submit.disabled = true;
   try {
+    if (formId === 'queued-message-form') {
+      const { sessionId, messageId, command } = form.dataset;
+      await request(`sessions/${sessionId}/${command}`, { messageId, text: input.text });
+    }
     if (formId === 'imagine-workspace-form') { await request('imagine/workspace', input); toast('ImagineArt workspace selected.'); }
     if (formId === 'account-form') { await request('accounts', input); page = 'accounts'; }
     if (formId === 'project-form') { const project = await request(input.id ? `projects/${input.id}` : 'projects', input); projectId = project.id; repoId = ''; sessionId = ''; page = 'projects'; rememberSelection(); }
@@ -1010,7 +1115,8 @@ document.addEventListener('submit', async event => {
       const text = $('#composer').value;
       composerRequests.add(current);
       try {
-        await request(`sessions/${current}/${queued ? 'queue' : followup ? 'followup' : 'send'}`, { text, ...(attachments.length ? { attachments } : {}) });
+        const result = await request(`sessions/${current}/${queued ? 'queue' : followup ? 'followup' : 'send'}`, { text, ...(attachments.length ? { attachments } : {}) });
+        if (result.waitingForFolder) toast('Queued for the Control tower when the shared folder is free.');
         draftImages.delete(current);
         if (drafts.get(current) === text) drafts.delete(current);
       } finally {
@@ -1038,6 +1144,7 @@ window.controlRoomDesktop?.onOpenConversation?.(id => {
   notificationConversation = id;
   void refresh();
 });
+desktopUpdateAvailable = Boolean(await window.controlRoomDesktop?.canInstallUpdate?.().catch(() => false));
 await refresh();
 const events = new EventSource('/api/events');
 events.onopen = refresh;

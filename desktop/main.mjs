@@ -4,12 +4,13 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.mjs';
-import { allowedExternal, isTrustedFrame, hasActiveWork } from './policy.mjs';
+import { allowedExternal, isTrustedFrame, hasActiveWork, isRelayInstallerName } from './policy.mjs';
 import { trackNotifications } from './notifications.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dataRoot = path.resolve(process.env.CONTROL_ROOM_DATA || path.join(process.env.LOCALAPPDATA || os.homedir(), 'ControlRoom'));
 const smoke = process.argv.includes('--smoke-test');
+const canInstallUpdate = process.platform === 'win32' && app.isPackaged && !smoke;
 if (smoke && !process.env.CONTROL_ROOM_DATA) throw new Error('Smoke tests require a separate CONTROL_ROOM_DATA directory.');
 fs.mkdirSync(path.join(dataRoot, 'desktop'), { recursive: true });
 app.setPath('userData', path.join(dataRoot, 'desktop'));
@@ -17,7 +18,7 @@ app.setName('Relay');
 app.setAppUserModelId('local.branchline.controlroom');
 nativeTheme.themeSource = 'dark';
 let window, tray, service, origin, quitting = false, quitPending = false, smokeTimer;
-let rendererReady = false, notificationPoll, pendingConversation;
+let rendererReady = false, notificationPoll, pendingConversation, updatePending = false;
 const showWindow = () => { if (!window || window.isDestroyed()) return; if (window.isMinimized()) window.restore(); window.show(); window.focus(); };
 const diagnostic = message => fs.appendFileSync(path.join(dataRoot, 'desktop.log'), `${new Date().toISOString()} ${message}\n`);
 
@@ -101,6 +102,13 @@ function trusted(event) { return event.sender === window?.webContents && isTrust
 async function openExternal(url) {
   if (allowedExternal(url)) await shell.openExternal(url);
 }
+async function shutdown() {
+  quitting = true; clearTimeout(smokeTimer); clearInterval(notificationPoll); saveBounds();
+  if (service) {
+    for (const session of service.store.data.sessions.filter(s => ['starting', 'working', 'approval'].includes(s.status))) service.providers.finish(session, 'interrupted', 'Relay was closed. Review the last action before continuing.');
+    await service.close();
+  }
+}
 async function quit() {
   if (quitPending) return;
   quitPending = true;
@@ -109,14 +117,51 @@ async function quit() {
       const { response } = await dialog.showMessageBox(window, { type: 'question', title: 'Quit Relay?', message: 'Work is active or queued, or sign-in is running.', detail: 'Keep Relay in the tray to continue. Quitting stops active turns and pauses queued messages until you reopen Relay and resume them.', buttons: ['Keep running', 'Stop and quit'], defaultId: 0, cancelId: 0 });
       if (response !== 1) { window.hide(); return; }
     }
-    quitting = true; clearTimeout(smokeTimer); clearInterval(notificationPoll); saveBounds();
-    if (service) {
-      for (const session of service.store.data.sessions.filter(s => ['starting', 'working', 'approval'].includes(s.status))) service.providers.finish(session, 'interrupted', 'Relay was closed. Review the last action before continuing.');
-      await service.close();
-    }
+    await shutdown();
     tray?.destroy(); app.exit(0);
   } catch (error) { diagnostic(`Shutdown failed: ${error.message}`); quitting = false; }
   finally { quitPending = false; }
+}
+async function installUpdate() {
+  if (!canInstallUpdate || updatePending || quitPending || quitting) return;
+  updatePending = true;
+  try {
+    if (!service) throw new Error('Relay is connected to a separate local service. Stop that service and reopen Relay before installing an update.');
+    if (hasActiveWork(await stateSnapshot())) throw new Error('Finish active work, pause waiting queues, and complete sign-in before updating.');
+    const selection = await dialog.showOpenDialog(window, {
+      title: 'Choose a Relay update installer',
+      properties: ['openFile'],
+      filters: [{ name: 'Relay installer', extensions: ['exe'] }],
+      buttonLabel: 'Select installer'
+    });
+    if (selection.canceled || quitPending || quitting) return;
+    const installer = await fs.promises.realpath(selection.filePaths[0]);
+    if (!isRelayInstallerName(path.basename(installer)) || !(await fs.promises.stat(installer)).isFile()) {
+      throw new Error('Choose a Relay-Setup-<version>.exe installer.');
+    }
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question', title: 'Install Relay update?', message: path.basename(installer),
+      detail: 'Use an installer from a source you trust. Relay will close. Save any unsent drafts first, then leave Run Relay checked at the end of setup to reopen it.',
+      buttons: ['Cancel', 'Close and install'], defaultId: 0, cancelId: 0
+    });
+    if (response !== 1 || quitPending || quitting) return;
+    if (hasActiveWork(await stateSnapshot())) throw new Error('Work or sign-in started while the installer was being selected. Finish it before updating.');
+    await shutdown();
+    window.hide();
+    const error = await shell.openPath(installer);
+    if (error) throw new Error(error);
+    tray?.destroy();
+    app.exit(0);
+  } catch (error) {
+    if (quitting) {
+      diagnostic(`Update handoff failed: ${error.message}`);
+      dialog.showErrorBox('Relay update could not start', `${error.message}\n\nRelay will reopen.`);
+      app.relaunch();
+      app.exit(1);
+    } else {
+      dialog.showErrorBox('Relay update could not start', error.message);
+    }
+  } finally { updatePending = false; }
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -144,6 +189,11 @@ else {
       if (!trusted(event)) throw new Error('Invalid desktop request.');
       const result = await dialog.showOpenDialog(window, { title: 'Choose a workspace folder', properties: ['openDirectory'], buttonLabel: 'Select folder' });
       return result.canceled ? null : result.filePaths[0];
+    });
+    ipcMain.handle('desktop:update-available', event => trusted(event) && canInstallUpdate);
+    ipcMain.handle('desktop:install-update', event => {
+      if (!trusted(event)) throw new Error('Invalid desktop request.');
+      return installUpdate();
     });
     ipcMain.on('desktop:ready', async event => {
       if (!trusted(event)) return;

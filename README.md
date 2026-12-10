@@ -19,6 +19,8 @@ npm start
 
 To build the Windows installer, run `npm run build:win`. `npm run build:unpacked` produces `dist/win-unpacked/Control Room.exe`. These are local unsigned builds; no publishing or auto-update is configured. Browser debugging remains available with `npm run start:web` or `Start-ControlRoom.ps1 -Web`; `Stop-ControlRoom.ps1` stops that legacy launcher-owned service. The desktop app uses a private loopback backend; nothing is exposed on the LAN. Stop an older service before launching Relay 0.9.0.
 
+In the packaged Windows app, click **Install update** and choose a trusted `Relay-Setup-<version>.exe` you have already built or received. When Relay is idle, confirm to close it and open the installer. Leave **Run Relay** checked when setup finishes to reopen the app. Copy or send any unsent drafts before updating.
+
 While Relay is open or running in the Windows tray, it sends Windows notifications for approvals, reported blockers, completed replies, review-ready changes, and image approvals or results. Click a notification to open its conversation.
 
 ## First use
@@ -70,9 +72,9 @@ Git reads run only when you open or refresh changes or select a file. Snapshots 
 
 ## Project task board and coordination
 
-From **Ready for review**, click **Review result** to open **Changes & results**. Choose **Approve result** or **Request changes** to move the card to **Reviewed & answered**. **Request changes** opens the conversation so you can send feedback. Relay compares the checkout before and after each completed turn. An answer with no detected changes needs no review, and a later turn with changes opens a new review. Existing pending changes stay open through informational follow-ups. Decisions do not perform Git operations.
+Open **Changes & results** from a conversation to inspect its result and record a review decision. **Request changes** opens the conversation so you can send feedback. Relay compares the checkout before and after each completed turn. An answer with no detected changes needs no review, and a later turn with changes opens a new review. Existing pending changes stay open through informational follow-ups. Decisions do not perform Git operations.
 
-Open **Task board** to see conversations across the selected project, grouped by **Needs attention**, **Working**, **Ready for review** and **Not started**. Filter by repository or specialist. Cards show the selected account/model, current provider-reported commands/tools, run duration and age of the last update. A reported blocker is distinct from a real approval or usage limit; a ready response still needs review. Current actions are cleared when a turn ends or the app restarts. Older conversations may not have run timing available.
+Open **Task board** to see conversations across the selected project, grouped by **Needs attention**, **Working**, **Queued** and **Not started**. Filter by repository or specialist. Cards show the selected account/model, current provider-reported commands/tools, run duration and age of the last update. A reported blocker is distinct from a real approval or usage limit. Current actions are cleared when a turn ends or the app restarts. Older conversations may not have run timing available.
 
 A control tower can assign tasks to any repository in its named project. Its `list_team` tool returns the permitted repository IDs; `assign_task` accepts a target `repoId` and defaults to the current repository. Each specialist stays pinned to its chosen repository, account and model, reads that checkout's instructions, and receives its own worktree. Cross-repository worktrees start from the target repository's committed HEAD. Same-repository automatic tasks retain the parent's committed branch context. Images, progress and explicit result handoffs still reach the original parent conversation.
 
@@ -102,7 +104,7 @@ Open **History** to search conversation titles, saved messages and reported evid
 
 **More (vertical ellipsis) / Archive conversation** hides an idle conversation from the sidebar and task board. History has **Unarchived**, **Archived** and **All conversations** filters. Archive keeps messages, images, pins, routing and working files. Restore before sending again. Active or queued work and pending image approvals in the conversation or its descendant tasks must be resolved first. Archiving applies to the selected conversation only and does not delete or archive its linked tasks. No Git worktree is removed.
 
-Completed specialist tasks drop out of the left session list automatically. Open the PM’s **Specialist sessions** in the right panel to return to a completed chat, or find it in **History** or **Task board**. Tasks that still need attention and conversations with pins or unsent drafts stay visible.
+Completed specialist tasks drop out of the left session list automatically. Open the PM’s **Specialist sessions** in the right panel to return to a completed chat, or find it in **History**. Tasks that still need attention and conversations with pins or unsent drafts stay visible.
 
 Use the **Specialist** dropdown above the sidebar conversation list to show one role or **All specialists**. The app remembers a separate filter for each repository. Filtering keeps your current conversation and draft open. The pin button beside each conversation moves it into **Pinned**, above recent conversations. Pins are saved with the conversation and survive restarts; pinned conversations still follow the selected repository and specialist filter. Unpinning returns a conversation to its normal recent-activity position.
 

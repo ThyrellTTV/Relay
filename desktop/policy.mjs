@@ -1,3 +1,7 @@
+export function isRelayInstallerName(name) {
+  return /^Relay-Setup-\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?\.exe$/i.test(name);
+}
+
 export function isTrustedFrame(url, origin) {
   try { const parsed = new URL(url); return parsed.origin === origin && parsed.pathname === '/'; } catch { return false; }
 }

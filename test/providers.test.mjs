@@ -54,6 +54,9 @@ test('resumed control tower instructions dispatch specialists by scope and seque
   const instructions = providers.instructions(session);
   assert.match(instructions, /Use the saved project instructions/);
   assert.match(instructions, /use assign_task without waiting for the user to name a specialist/);
+  assert.match(instructions, /or ask for delegation again/);
+  assert.match(instructions, /assign_task starts a Relay-managed session on the configured team/);
+  assert.match(instructions, /Provider-native subagent tools are a separate workflow/);
   assert.match(instructions, /UI & experience \(ui\): create UI mockups, images/);
   assert.match(instructions, /Engineering \(engineering\): implement code changes, including frontend code/);
   assert.match(instructions, /Research & planning \(research\): investigate questions/);

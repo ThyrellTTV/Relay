@@ -73,7 +73,26 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
     accountLocks.add(account.id);
     try { return await action(); } finally { accountLocks.delete(account.id); }
   }
-  function startMessage(session, message, attachments = [], pending) {
+  function addFollowup(session, text, attachments, waitForFolder = false) {
+    const followups = session.followups ?? [];
+    if (followups.length >= 20) throw new Error('This conversation already has 20 queued follow-ups.');
+    const attached = attachUserImages(store, session, attachments);
+    session.followups = [...followups, { id: id(), text, imageIds: attached.map(item => item.id) }];
+    if (waitForFolder) {
+      for (const pending of session.followups) pending.waitForFolder = true;
+    }
+    store.save();
+  }
+  function delegatedFolderBusy(session, busy) {
+    if (!busy || session.roleId !== 'pm') return false;
+    const seen = new Set();
+    for (let parent = session; parent && !seen.has(parent.id); parent = store.data.sessions.find(item => item.id === parent.contextPredecessorId)) {
+      if (parent.id === busy.parentId) return true;
+      seen.add(parent.id);
+    }
+    return false;
+  }
+  function startMessage(session, message, attachments = [], { pending, sender } = {}) {
     if (session.contextSuccessorId) throw new Error('Open the continuation to send your next message.');
     if (!Array.isArray(attachments) || attachments.length > 4) throw new Error('Choose up to four attachments per message.');
     if (session.archived) throw new Error('Restore this conversation before sending messages.');
@@ -90,6 +109,10 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
     if (account.usage?.ordinaryUsageAllowed === false) throw new Error('This account reports no included usage available. Refresh after reset, or queue the message on this account.');
     const busy = busyCheckout(store.data, session);
     if (busy) {
+      if (!pending && !sender && delegatedFolderBusy(session, busy)) {
+        addFollowup(session, text, attachments, true);
+        return { waitingForFolder: true };
+      }
       const repo = store.data.repos.find(item => item.id === session.repoId);
       const options = repo && repo.git !== false ? 'Wait, stop it, or open New conversation and select Use a separate Git worktree.' : 'Wait for it to finish or queue this message.';
       throw new Error(`${busy.title} is using this working folder. ${options}`);
@@ -103,7 +126,10 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
     const images = attached.filter(item => item.kind !== 'file');
     if (pending) session.followups = session.followups.filter(item => item !== pending);
     session.status = 'starting';
-    store.message(session, 'user', text, attached.length ? { imageIds: attached.map(item => item.id) } : {}); store.save();
+    store.message(session, 'user', text, {
+      ...(sender ? { sender } : {}),
+      ...(attached.length ? { imageIds: attached.map(item => item.id) } : {})
+    }); store.save();
     if (session.parentId) recordProgress(store, session, { kind: 'sent', message: `${session.title}\n${text.slice(0, 900)}` });
     const handoffs = session.messages.filter(message => message.role === 'handoff' && !session.deliveredHandoffIds?.includes(message.id));
     const context = [
@@ -119,19 +145,34 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
   const steering = new Map();
   const stopping = new Set();
   let closing = false;
+  function startFollowup(session, pending) {
+    try {
+      startMessage(session, pending.text, [], { pending });
+    } catch (error) {
+      delete pending.waitForFolder;
+      store.message(session, 'system', `Follow-up kept in queue: ${error.message}`);
+      store.save();
+    }
+  }
   providers.onTurnFinished = (session, status) => {
     const target = steering.get(session.id);
     steering.delete(session.id);
     const pending = target || (status === 'idle' && session.followups?.[0]);
-    if (closing || stopping.delete(session.id) || !pending || !session.followups.includes(pending) || !['idle', 'interrupted'].includes(status)) return;
-    try {
-      startMessage(session, pending.text, [], pending);
-    } catch (error) {
-      store.message(session, 'system', `Follow-up kept in queue: ${error.message}`);
-      store.save();
+    if (closing) return;
+    const stopped = stopping.delete(session.id);
+    if (!stopped && pending && session.followups.includes(pending) && ['idle', 'interrupted'].includes(status)) {
+      if (!pending.waitForFolder || !busyCheckout(store.data, session)) startFollowup(session, pending);
+    }
+    for (const waiting of store.data.sessions) {
+      const next = waiting.followups?.[0];
+      if (next?.waitForFolder && !activeStates.has(waiting.status) && !waiting.queue && !waiting.archived &&
+          (waiting !== session || !stopped) && !busyCheckout(store.data, waiting)) startFollowup(waiting, next);
     }
   };
-  const queue = new TaskQueue(store, { refresh: account => serialized(account, () => providers.refresh(account)), start: startMessage });
+  const queue = new TaskQueue(store, {
+    refresh: account => serialized(account, () => providers.refresh(account)),
+    start: (session, text, sender) => startMessage(session, text, [], { sender })
+  });
   providers.onContextLimit = (session, tokens) => {
     let next;
     try {
@@ -139,7 +180,7 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
       if (!next) return;
       const parent = next.parentId && store.find('sessions', next.parentId);
       if (parent) store.message(parent, 'system', `${next.title} reached the context limit and is continuing in task ${next.id}.`);
-      queue.add(next, 'Use the Relay handover to continue any remaining work on the current assignment. If it is complete or requires user input, briefly record the status and wait.');
+      queue.add(next, 'Use the Relay handover to continue any remaining work on the current assignment. If it is complete or requires user input, briefly record the status and wait.', 'relay');
       queue.tick();
     } catch (error) {
       store.message(next || session, 'system', `Automatic context continuation could not start: ${error.message}`);
@@ -206,14 +247,15 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
           if (role.preferredProvider && !role.accountId && account.provider !== role.preferredProvider) throw new Error(`Configure a ${role.preferredProvider} account for ${role.name} first, or explicitly choose another account in specialist settings.`);
           if (account.status !== 'connected') throw new Error(`${account.name} must be signed in before assigning work.`);
           const brief = requireText(input.brief, 'Task brief', 30000);
+          const sender = 'control-tower';
           const task = store.createSession({ repoId: input.repoId || parent.repoId, parentId: parent.id, roleId: role.id, accountId: account.id, model: role.model || '', title: input.title });
           const targetRepo = store.find('repos', task.repoId);
           if (targetRepo.git === false) {
             if (busyCheckout(store.data, task) || usageState(account).limited) {
-              queue.add(task, brief);
+              queue.add(task, brief, sender);
               queue.tick();
             } else {
-              startMessage(task, brief);
+              startMessage(task, brief, [], { sender });
             }
             return send({ taskId: task.id, repoId: task.repoId, repository: targetRepo.name, status: task.status, account: account.name, queue: task.queue || null, cwd: task.cwd });
           }
@@ -230,8 +272,8 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
             task.reviewBase = await captureReviewBase(task.cwd);
             if (task.status !== 'starting') { store.save(); return send({ taskId: task.id, repoId: task.repoId, status: task.status, branch: task.branch, cwd: task.cwd }); }
             task.status = 'idle';
-            if (usageState(account).limited) { queue.add(task, brief); queue.tick(); }
-            else startMessage(task, brief);
+            if (usageState(account).limited) { queue.add(task, brief, sender); queue.tick(); }
+            else startMessage(task, brief, [], { sender });
             return send({ taskId: task.id, repoId: task.repoId, repository: targetRepo.name, status: task.status, account: account.name, queue: task.queue || null, branch: task.branch, cwd: task.cwd });
           } catch (error) { task.worktreeFailed = true; providers.finish(task, 'error', error.message); return send({ error: error.message, taskId: task.id }, 400); }
         }
@@ -371,6 +413,7 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
         if (action === 'review-result') return send(store.reviewResult(session.id, input));
         if (action === 'rename') return send(store.renameSession(session.id, input.title));
         if (action === 'queue') { queue.add(session, input.text); queue.tick(); return send({ ok: true }); }
+        if (action === 'queue-edit') { queue.edit(session, input.messageId, input.text); return send({ ok: true }); }
         if (action === 'queue-pause') { queue.pause(session); return send({ ok: true }); }
         if (action === 'queue-resume') { queue.resume(session); queue.tick(); return send({ ok: true }); }
         if (action === 'queue-cancel') { queue.cancel(session); return send({ ok: true }); }
@@ -394,27 +437,29 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
         if (action === 'changes') return send(await reviewChanges(session, input));
         if (action === 'diff') return send(await reviewDiff(session, input));
         if (action === 'send') {
-          startMessage(session, input.text, input.attachments ?? (input.attachment === undefined ? [] : [input.attachment]));
-          return send({ ok: true });
+          const result = startMessage(session, input.text, input.attachments ?? (input.attachment === undefined ? [] : [input.attachment]));
+          return send({ ok: true, ...result });
         }
         if (action === 'followup') {
           if (session.archived || session.contextSuccessorId || session.accountDeleted || session.worktreeFailed || session.queue) throw new Error('This conversation cannot queue follow-ups.');
-          const followups = session.followups ?? [];
-          if (followups.length >= 20) throw new Error('This conversation already has 20 queued follow-ups.');
           const attachments = input.attachments ?? [];
           const text = requireText(Array.isArray(attachments) && attachments.length && typeof input.text === 'string' && !input.text.trim()
             ? attachments.some(item => item?.kind === 'file') ? 'Please look at the attached files.' : 'Please look at the attached images.'
             : input.text, 'Follow-up', 60000);
-          const images = attachUserImages(store, session, attachments);
-          session.followups = [...followups, { id: id(), text, imageIds: images.map(image => image.id) }];
-          store.save();
+          const waitingForFolder = delegatedFolderBusy(session, busyCheckout(store.data, session));
+          addFollowup(session, text, attachments, waitingForFolder);
           if (!activeStates.has(session.status)) providers.onTurnFinished(session, session.status);
-          return send({ ok: true });
+          return send({ ok: true, waitingForFolder });
         }
-        if (['followup-steer', 'followup-remove'].includes(action)) {
+        if (['followup-steer', 'followup-remove', 'followup-edit'].includes(action)) {
           const pending = session.followups?.find(item => item.id === input.messageId);
-          if (!pending || steering.has(session.id)) throw new Error('This follow-up is unavailable or a steering request is in progress.');
-          if (action === 'followup-remove') {
+          if (!pending) throw new Error('This follow-up has already been sent or removed.');
+          if (steering.has(session.id)) throw new Error('A steering request is in progress.');
+          if (action === 'followup-edit') {
+            const text = pending.imageIds?.length && typeof input.text === 'string' && !input.text.trim() ? 'Please look at the attachments.' : input.text;
+            pending.text = requireText(text, 'Follow-up', 60000);
+            store.save();
+          } else if (action === 'followup-remove') {
             session.followups = session.followups.filter(item => item !== pending);
             const discarded = store.data.images.filter(image => pending.imageIds.includes(image.id));
             store.data.images = store.data.images.filter(image => !pending.imageIds.includes(image.id));
@@ -427,7 +472,13 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
             try { await providers.stop(session); }
             catch (error) { steering.delete(session.id); throw error; }
           } else {
-            startMessage(session, pending.text, [], pending);
+            if (delegatedFolderBusy(session, busyCheckout(store.data, session))) {
+              pending.waitForFolder = true;
+              session.followups = [pending, ...session.followups.filter(item => item !== pending)];
+              store.save();
+              return send({ ok: true, waitingForFolder: true });
+            }
+            startMessage(session, pending.text, [], { pending });
           }
           return send({ ok: true });
         }
@@ -445,6 +496,7 @@ export async function createApp({ directory, providerFactory, imagineFactory } =
           if (session.queue) queue.pause(session);
           else {
             steering.delete(session.id);
+            for (const pending of session.followups || []) delete pending.waitForFolder;
             if (activeStates.has(session.status)) stopping.add(session.id);
             try { await providers.stop(session); }
             catch (error) { stopping.delete(session.id); throw error; }

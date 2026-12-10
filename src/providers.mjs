@@ -331,7 +331,7 @@ export class Providers {
   }
   roleInstructions(session) {
     const dispatchWorkflow = session.roleId === 'pm' && !session.standalone ? `
-Proactively delegate substantive work when a specialist fits the request. Call list_team, then use assign_task without waiting for the user to name a specialist. Your role is to scope, brief, sequence and verify the work. Handle simple answers and coordination directly.
+Proactively delegate substantive work when a specialist fits the request. Call list_team, then use assign_task without waiting for the user to name a specialist or ask for delegation again. Relay's assign_task starts a Relay-managed session on the configured team. Provider-native subagent tools are a separate workflow. Follow applicable instructions and tool permissions when using Relay tools. If a restriction or tool error prevents a Relay assignment, report the specific blocker and the work still due. Your role is to scope, brief, sequence and verify the work. Handle simple answers and coordination directly.
 - UI & experience (ui): create UI mockups, images, visual assets or design specifications. Brief this specialist to produce design artifacts and leave application code changes to Engineering.
 - Engineering (engineering): implement code changes, including frontend code. If implementation depends on a design, wait for the design and pass the approved or selected artifact and relevant decisions in the engineering brief. Use independent tasks in parallel when their inputs are ready.
 - Research & planning (research): investigate questions that require analysis, source checking, comparison or planning. Ask for evidence, conclusions and open questions.
