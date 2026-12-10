@@ -1,22 +1,72 @@
 {
   "name": "control-room",
-  "version": "0.1.0",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
-  "description": "A local, multi-repository control room for Codex and Claude Code",
+  "main": "desktop/main.mjs",
+  "description": "Relay ? a Branchline companion for coordinating AI specialists across repositories",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "node src/server.mjs",
+    "start": "electron .",
+    "start:web": "node src/server.mjs",
+    "build:win": "electron-builder --win nsis --x64 --publish never",
+    "build:unpacked": "electron-builder --win --x64 --dir --publish never",
     "test": "node --test test/*.test.mjs",
-    "check": "node --check src/server.mjs && node --check src/providers.mjs && node --check public/app.js"
+    "check": "node --check src/server.mjs && node --check src/providers.mjs && node --check public/app.js && node --check desktop/main.mjs && node --check desktop/preload.cjs && node --check src/imagine.mjs && node --check src/mcp.mjs && node --check src/permissions.mjs && node --check src/progress.mjs && node --check src/review.mjs && node --check src/queue.mjs && node --check src/core.mjs",
+    "build:icons": "node scripts/build-icon.mjs"
+  },
+  "build": {
+    "appId": "local.branchline.controlroom",
+    "productName": "Relay",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "asar": false,
+    "npmRebuild": false,
+    "files": [
+      "desktop/**/*",
+      "src/**/*",
+      "public/**/*",
+      "build/icon.ico",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Relay",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Relay-Setup-${version}.${ext}"
+    },
+    "executableName": "Control Room"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.337",
+    "@imagineartofficial/mcp": "0.10.0",
     "@modelcontextprotocol/sdk": "1.32.2"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
     "jsdom": "^29.1.1"
   }
 }

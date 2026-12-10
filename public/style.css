@@ -15,3 +15,93 @@ dialog{background:#1b222c;color:var(--text);border:1px solid #465163;border-radi
 :root{font-size:16px}.sidebar-heading,.section-label,.eyebrow{font-size:12px;letter-spacing:1px}.new-session,.session-copy strong,.team-row,.primary,.subtle,.text-button,label,.account-actions>a,.text-link{font-size:14px}.session-copy small,.usage-window small,.usage-updated,.usage-window>div,.connection-status,.provider,.conversation-meta,.composer-note,.message-heading time,.activity-item small,.fine-print,.settings-note,.field-hint{font-size:12px}.message-text{font-size:16px}.usage-empty,.muted,.activity-item,.role-card p{font-size:14px}.welcome>p,.page-heading p{font-size:16px}.team-row{padding-top:9px;padding-bottom:9px}.sidebar{min-width:220px}.statusbar{font-size:11px}
 @media(max-width:760px){.sidebar{min-width:170px;width:170px}.team-row{font-size:12px}.sidebar-heading{font-size:10px}.session-copy strong{font-size:12px}.new-session{font-size:12px}.welcome h2{font-size:26px}}
 .delete-profile{color:#e6a39b;margin-top:8px}.delete-profile:hover{color:#ffc1b8}
+.manage-projects{display:block;margin:10px 0 22px;color:#a8b7cc}.project-list{display:flex;flex-direction:column;gap:20px;max-width:1100px}.project-card{padding:24px;border:1px solid #303945;border-radius:10px;background:#1a2029}.project-heading,.project-repo{display:flex;align-items:center;justify-content:space-between;gap:20px}.project-heading{margin-bottom:20px;flex-wrap:wrap}.project-heading h2{font-size:21px;overflow-wrap:anywhere}.project-heading p{color:#93a3b8;font-size:13px;margin-top:8px}.project-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.project-repo{border-top:1px solid #303945;padding:18px 0}.project-repo>div{min-width:0}.project-repo strong{font-size:15px;overflow-wrap:anywhere}.project-repo small{display:block;color:#93a3b8;font-size:12px;margin-top:7px;overflow-wrap:anywhere}.project-repo button{flex-shrink:0}.repo-select select{min-width:0;width:100%}.project-card>.muted{line-height:1.7}.sidebar{overflow-y:auto}
+@media(max-width:760px){.project-card{padding:18px}.project-repo{align-items:flex-start;flex-direction:column;gap:12px}.project-actions{gap:10px}.project-actions .subtle{font-size:12px}}
+
+/* Keep streaming updates and late-loading images from fighting scroll restoration. */
+.messages{overflow-anchor:none;scroll-behavior:auto;scrollbar-gutter:stable}
+.permission-explanation{line-height:1.5;margin:8px 0 12px}
+
+.composer-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px 0;
+}
+.composer-preview {
+  position: relative;
+}
+.composer-preview img {
+  display: block;
+  width: 72px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.composer-preview button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 0 5px;
+  background: var(--panel, #202228);
+}
+.composer-file-name {
+  display: block;
+  max-width: min(230px, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 30px 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.message-file {
+  align-self: flex-start;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.message-file small { color: var(--muted); }
+.followup-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  max-height: min(240px, 30vh);
+  margin: 8px 24px;
+  font-size: 12px;
+}
+.followup-queue h2 { margin: 0; font-size: 12px; font-weight: 600; }
+.followup-list {
+  display: grid;
+  gap: 8px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.followup-card {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--field-border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.followup-card p {
+  margin: 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.followup-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.followup-footer small { color: var(--muted); font-size: 11px; }
+.followup-footer .queue-actions { margin: 0 0 0 auto; }
